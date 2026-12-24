@@ -10,7 +10,7 @@ Windows / iOS 共用的即時語音辨識與繁體中文字幕專案。
 - 已建立 Dart FFI 與 Rust 核心的 UTF-8 JSON 命令介面。
 - Rust 已實作設定、WASAPI 擷取介面、音訊分段、字幕去重、SQLite 字典與歷史、字幕匯出、本機模型下載與推論管線。
 - 優先採用免費本機模式：whisper.cpp 語音辨識，以及 Argos + OpenCC 繁體中文翻譯。
-- Rust 的 13 個核心功能測試曾實際通過；測試範圍及目前限制見 [TESTING.md](TESTING.md)。
+- 本次上傳前重新執行 Rust 的 13 個核心功能測試，全部通過；測試範圍及目前限制見 [TESTING.md](TESTING.md)。
 - Flutter `window_manager` 0.7 原生 API 適配尚未完成，目前 Flutter 分析未通過。
 - Flutter / Rust 版本的跨裝置同步、雲端 Provider、iOS 原生擷取、PiP 及 iOS 實機測試尚未完成。
 

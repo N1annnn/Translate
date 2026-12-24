@@ -1,0 +1,90 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'core_client.dart';
+
+/// 所有畫面共用真實核心狀態；輪詢有重入保護，避免背景請求堆積。
+class AppController extends ChangeNotifier {
+  AppController(this.core);
+  final CoreTransport core;
+  Map<String, dynamic> state = {};
+  String error = '';
+  bool ready = false;
+  bool busy = false;
+  bool _refreshing = false;
+  bool _disposed = false;
+  Timer? _timer;
+  final List<void Function(Map<String, dynamic>)> captionListeners = [];
+  final Map<String, int> _lastSequences = {};
+
+  Map<String, dynamic> get settings => Map<String, dynamic>.from(state['settings'] as Map? ?? {});
+  Map<String, dynamic> get live => Map<String, dynamic>.from(state['live'] as Map? ?? {});
+  bool get running => live['running'] == true;
+  bool get downloading => state['downloadBusy'] == true;
+  List<Map<String, dynamic>> get captions => (live['captions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+  /// 初始化只開資料庫，不自動啟動錄音、下載或區域網路。
+  Future<void> initialize(String root) async {
+    try {
+      _accept(await core.request({'op': 'init', 'root': root}));
+      ready = true;
+      _timer = Timer.periodic(const Duration(milliseconds: 350), (_) => refresh());
+    } catch (exception) { error = exception.toString(); }
+    notifyListeners();
+  }
+
+  /// 更新狀態並只廣播新的字幕，重新整理不造成字幕重送。
+  void _accept(dynamic data) {
+    state = Map<String, dynamic>.from(data as Map);
+    for (final caption in captions) {
+      final session = caption['sessionId'] as String;
+      final sequence = caption['sequence'] as int;
+      if (sequence <= (_lastSequences[session] ?? 0)) continue;
+      _lastSequences[session] = sequence;
+      for (final listener in List.of(captionListeners)) { listener(caption); }
+    }
+    if (_lastSequences.length > 50) _lastSequences.remove(_lastSequences.keys.first);
+  }
+
+  /// 同一時間只允許一個快照請求，模型工作不堵塞 UI 更新。
+  Future<void> refresh() async {
+    if (_refreshing || !ready || _disposed) return;
+    _refreshing = true;
+    try { _accept(await core.request({'op': 'snapshot'})); } catch (exception) { error = exception.toString(); }
+    finally { _refreshing = false; if (!_disposed) notifyListeners(); }
+  }
+
+  /// 共用操作錯誤顯示，不把失敗當成成功狀態。
+  Future<dynamic> invoke(Map<String, dynamic> command, {bool snapshot = false}) async {
+    error = '';
+    try {
+      final data = await core.request(command);
+      if (snapshot) _accept(data);
+      if (!_disposed) notifyListeners();
+      return data;
+    } catch (exception) {
+      error = exception.toString();
+      if (!_disposed) notifyListeners();
+      return null;
+    }
+  }
+
+  /// 設定由 Rust 驗證後原子保存，各平台採相同格式。
+  Future<void> save(Map<String, dynamic> changes) async { await invoke({'op': 'settings', 'changes': changes}, snapshot: true); }
+
+  /// 防止快速連按建立重複工作階段。
+  Future<void> toggle() async {
+    if (busy || !ready) return;
+    busy = true; notifyListeners();
+    await invoke({'op': running ? 'stop' : 'start'}, snapshot: true);
+    busy = false; if (!_disposed) notifyListeners();
+  }
+
+  /// 明確停止會關閉本工作階段的音訊與模型，不變更其他程式。
+  Future<void> stop() async { if (ready) await invoke({'op': 'stop'}, snapshot: true); }
+
+  /// 外部頁面透過公開方法回報錯誤，不直接呼叫受保護的通知方法。
+  void reportError(String message) { error = message; if (!_disposed) notifyListeners(); }
+
+  @override
+  void dispose() { _disposed = true; _timer?.cancel(); unawaited(core.close()); super.dispose(); }
+}

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "livecaption-ai"
+version = "0.1.0"
+description = "Windows WASAPI 即時辨識與繁體中文字幕"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "PySide6>=6.8,<6.11", "numpy>=1.26,<3", "scipy>=1.13,<2",
+  "PyAudioWPatch>=0.2.12.6,<0.3; sys_platform == 'win32'",
+  "faster-whisper>=1.1,<2", "httpx>=0.27,<1", "websocket-client>=1.8,<2",
+  "psutil>=6,<8", "opencc-python-reimplemented>=0.1.7,<0.2"
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "pyinstaller>=6.11,<7"]
+offline = ["argostranslate>=1.9,<2"]
+
+[project.scripts]
+livecaption-ai = "livecaption.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+

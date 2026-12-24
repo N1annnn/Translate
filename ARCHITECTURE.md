@@ -1,0 +1,30 @@
+# 架構決策
+
+使用者已明確決定以原 TXT 建議的 **Flutter / Dart + Rust** 作為主架構，優先 Windows / iOS 共用。免費本機辨識與本機繁體中文翻譯為優先模式，雲端服務保留為可替換的選用 Provider。
+
+## 模組與邊界
+
+- `apps/livecaption`：單一 Flutter 應用程式，共用資料模型、設定、字典、歷史與字幕呈現。Windows 使用側邊導覽；iPhone 使用底部導覽；iPad 使用依寬度調整的版面。
+- `core/livecaption_core`：Rust 音訊分段、字幕上下文與去重、工作階段、Provider、SQLite、模型管理及桌面音訊介面。
+- Dart / Rust 採穩定 C ABI 與 UTF-8 JSON 請求 / 結果介面；Dart FFI 是 TXT 允許的替代 FFI 方式。介面版本明確、錯誤為結構化回傳，Rust 配置的字串由同一組件釋放。
+- Windows WASAPI 保留原生實作；iOS 麥克風、ReplayKit、Keychain 與生命週期須透過公開平台介面接入。Flutter 不會讓 iOS 自動取得 Windows 的系統音訊或跨 App 懸浮能力。
+- 字幕傳輸協定與字典 / 歷史格式共用；iOS 優先提供接收 Windows 字幕的模式，其他能力依實際支援狀態明確標示。
+
+## 為何調整既有程式
+
+工作區原有 .NET / WPF 原型。最初延續它可保留已寫好的 Windows 功能，但 WPF 介面無法供 iOS 共用。使用者確認後改採 Flutter / Rust，以符合長期跨平台方向。舊檔案留在原目錄作參考；其建置結果不代表新架構已通過測試。
+
+這是依使用者目標作出的架構選擇，沒有以未執行的效能比較宣稱 Flutter、Rust 或 C# 較快。
+
+## 開發環境限制
+
+已將 Flutter / Rust SDK 安裝於專案 `.tools`，並在取得使用者明確同意後安裝 Microsoft C++ 工具與 Windows SDK。工具鏈、模型與快取不納入 Git。iOS 建置、簽署及實機驗證仍需 macOS / Xcode，不能在目前 Windows 環境宣稱已完成。
+
+目前 Flutter 的視窗管理 API 適配尚未完成；Windows 建置、打包與新管線的完整實機驗證仍待執行。詳細狀態見 TESTING.md。
+
+## 依據
+
+- [Flutter Windows 建置需求](https://docs.flutter.dev/platform-integration/windows/setup)
+- [Flutter iOS 建置需求](https://docs.flutter.dev/platform-integration/ios/setup)
+- [Dart C interop](https://dart.dev/interop/c-interop)
+- [flutter_rust_bridge](https://cjycode.com/flutter_rust_bridge/)

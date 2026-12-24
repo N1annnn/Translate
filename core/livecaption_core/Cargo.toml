@@ -1,0 +1,21 @@
+[package]
+name = "livecaption_core"
+version = "0.1.0"
+edition = "2021"
+description = "LiveCaption AI 共用本機處理核心"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "multipart", "rustls"] }
+sha2 = "0.11"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"

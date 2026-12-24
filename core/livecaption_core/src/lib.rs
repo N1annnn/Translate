@@ -1,0 +1,126 @@
+//! LiveCaption AI 共用核心；C ABI 邊界只接受版本化 JSON，付費 Provider 尚未啟用。
+pub mod audio;
+pub mod capture;
+pub mod config;
+pub mod engine;
+pub mod models;
+pub mod overlay;
+pub mod providers;
+pub mod store;
+pub mod text;
+
+use config::Settings;
+use engine::{LiveState,Session};
+use serde_json::{json,Value};
+use std::{ffi::{CStr,CString,c_char},fs,path::PathBuf,sync::{Arc,Mutex,OnceLock},thread};
+
+/// 全域僅保存單一 App 內容；模型與音訊的工作由有界工作階段管理。
+struct Backend {root:PathBuf,settings:Arc<Mutex<Settings>>,store:store::Store,live:Arc<Mutex<LiveState>>,session:Option<Session>,download_busy:Arc<Mutex<bool>>}
+static BACKEND:OnceLock<Mutex<Option<Backend>>>=OnceLock::new();
+
+impl Backend {
+    /// 明確初始化資料位置，不隱式開啟擷取、下載或區網服務。
+    fn new(root:PathBuf)->Result<Self,String> {
+        if !root.is_absolute(){return Err("資料目錄必須是絕對路徑".into());}
+        fs::create_dir_all(&root).map_err(|e|e.to_string())?;
+        let settings=Settings::load(&root)?;let store=store::Store::new(&root)?;
+        Ok(Self{root,settings:Arc::new(Mutex::new(settings)),store,live:Arc::new(Mutex::new(LiveState::default())),session:None,download_busy:Arc::new(Mutex::new(false))})
+    }
+    /// 依平台回報真實能力，尚未接入的音訊與懸浮功能不當成已完成。
+    fn snapshot(&self)->Result<Value,String> {
+        Ok(json!({"apiVersion":1,"platform":std::env::consts::OS,"architecture":std::env::consts::ARCH,
+            "capabilities":{"systemAudio":cfg!(target_os="windows"),"microphone":false,"overlay":cfg!(target_os="windows"),"replayKit":false,"pictureInPicture":false,"cloud":false},
+            "settings":*self.settings.lock().unwrap(),"live":*self.live.lock().unwrap(),"downloadBusy":*self.download_busy.lock().unwrap(),"dataDirectory":self.root,
+            "paidRequests":false,"limitations":["前置語音篩選使用能量門檻","離線 Argos 採逐段翻譯，韓日文會經英文轉譯","iOS 原生音訊與 PiP 尚未完成","雲端 Provider 尚未移植至 Rust 版本"]}))
+    }
+    /// 所有功能命令均有實際後端；不存在的操作直接回傳錯誤。
+    fn command(&mut self,request:&Value)->Result<Value,String> {
+        match required(request,"op")? {
+            "snapshot"=>self.snapshot(),
+            "devices"=>Ok(json!(capture::devices()?)),
+            "configureOverlay"=>{overlay::configure(request["clickThrough"].as_bool().unwrap_or(false))?;Ok(json!({"configured":true}))},
+            "settings"=>{
+                let mut config=self.settings.lock().unwrap();let mut merged=serde_json::to_value(&*config).map_err(|e|e.to_string())?;
+                let changes=request["changes"].as_object().ok_or("需要 settings changes")?;
+                for (key,value) in changes {merged[key]=value.clone();}
+                let mut updated:Settings=serde_json::from_value(merged).map_err(|e|e.to_string())?;updated.validate()?;updated.save(&self.root)?;*config=updated;drop(config);self.snapshot()
+            },
+            "start"=>{
+                if self.session.as_ref().is_some_and(|s|s.running()){return Err("工作階段已啟動".into());}
+                if *self.download_busy.lock().unwrap(){return Err("請等待模型下載完成".into());}
+                self.session=None;self.session=Some(Session::start(self.root.clone(),self.settings.lock().unwrap().clone(),self.store.clone(),self.live.clone())?);self.snapshot()
+            },
+            "stop"=>{if let Some(mut session)=self.session.take(){session.stop();}self.snapshot()},
+            "dictionary"=>Ok(json!(self.store.terms(request["profile"].as_str().unwrap_or(""))?)),
+            "putTerm"=>{let term:text::Term=serde_json::from_value(request["term"].clone()).map_err(|e|e.to_string())?;self.store.put_term(&term)?;Ok(json!(self.store.terms("")?))},
+            "deleteTerm"=>{let term:text::Term=serde_json::from_value(request["term"].clone()).map_err(|e|e.to_string())?;self.store.delete_term(&term)?;Ok(json!(self.store.terms("")?))},
+            "importDictionary"=>{
+                let entries:Vec<text::Term>=serde_json::from_value(request["entries"].clone()).map_err(|e|e.to_string())?;if entries.len()>10000{return Err("字典最多 10000 筆".into());}
+                for term in entries {self.store.put_term(&term)?;}Ok(json!(self.store.terms("")?))
+            },
+            "history"=>Ok(json!(self.store.history(request["query"].as_str().unwrap_or(""),request["day"].as_str().unwrap_or(""),request["session"].as_str().unwrap_or(""))?)),
+            "deleteSession"=>{self.store.delete_session(required(request,"session")?)?;Ok(json!({"deleted":true}))},
+            "export"=>{
+                let format=required(request,"format")?;if !["txt","json","csv","srt","vtt"].contains(&format){return Err("不支援的格式".into());}
+                let rows=self.store.history(request["query"].as_str().unwrap_or(""),request["day"].as_str().unwrap_or(""),request["session"].as_str().unwrap_or(""))?;
+                if rows.is_empty(){return Err("沒有可匯出的字幕".into());}
+                let directory=self.root.join("exports");fs::create_dir_all(&directory).map_err(|e|e.to_string())?;
+                let path=directory.join(format!("LiveCaption-{}.{}",chrono::Local::now().format("%Y%m%d-%H%M%S"),format));
+                fs::write(&path,text::export(&rows,format)?).map_err(|e|e.to_string())?;Ok(json!({"path":path,"count":rows.len()}))
+            },
+            "setupSpeech"=>{
+                if self.session.as_ref().is_some_and(|s|s.running()){return Err("請先停止音訊擷取".into());}
+                let name=request["model"].as_str().unwrap_or("tiny").to_string();if !models::MODEL_NAMES.contains(&name.as_str()){return Err("不支援的辨識模型".into());}
+                {let mut busy=self.download_busy.lock().unwrap();if *busy{return Err("已有下載進行中".into());}*busy=true;}
+                let root=self.root.clone();let settings=self.settings.clone();let live=self.live.clone();let busy=self.download_busy.clone();
+                thread::spawn(move|| {
+                    let result=(|| {
+                        let manager=models::ModelManager::new(&root.join("models"))?;let progress=|message|{live.lock().unwrap().status=message;};
+                        let server=manager.runtime(&progress)?;let model=manager.speech_model(&name,&progress)?;
+                        let mut settings=settings.lock().unwrap();settings.local_server_path=server.to_string_lossy().into();settings.local_model_path=model.to_string_lossy().into();settings.save(&root)
+                    })();
+                    live.lock().unwrap().status=match result{Ok(())=>"本機辨識引擎與模型已準備好".into(),Err(error)=>format!("模型安裝失敗：{error}")};*busy.lock().unwrap()=false;
+                });self.snapshot()
+            },
+            _=>Err("不支援的核心操作".into())
+        }
+    }
+}
+
+/// 取得必要字串欄位，避免不完整輸入觸發 panic。
+fn required<'a>(value:&'a Value,key:&str)->Result<&'a str,String>{value[key].as_str().ok_or_else(||format!("缺少字串欄位 {key}"))}
+
+/// CLI 與 Flutter 共用的版本化命令處理，錯誤不回傳輸入全文。
+pub fn dispatch(input:&str)->String {
+    let result=(|| {
+        if input.len()>1_000_000{return Err("核心請求超過大小上限".into());}
+        let request:Value=serde_json::from_str(input).map_err(|_|"核心請求 JSON 無效".to_string())?;
+        let mut backend=BACKEND.get_or_init(||Mutex::new(None)).lock().map_err(|_|"核心狀態無法使用")?;
+        if request["op"]=="init" {
+            let root=PathBuf::from(required(&request,"root")?);
+            if let Some(previous)=backend.as_mut(){if let Some(mut session)=previous.session.take(){session.stop();}}
+            *backend=Some(Backend::new(root)?);
+            return backend.as_ref().unwrap().snapshot();
+        }
+        backend.as_mut().ok_or("核心尚未初始化")?.command(&request)
+    })();
+    match result{Ok(data)=>json!({"ok":true,"data":data}).to_string(),Err(error)=>json!({"ok":false,"error":error}).to_string()}
+}
+
+/// Dart FFI 入口；呼叫端必須提供有效、NUL 結尾的 UTF-8，並呼叫 lc_string_free。
+/// # Safety
+/// input 必須指向本次呼叫期間仍有效的 C 字串，不可傳入懸空指標。
+#[no_mangle]
+pub unsafe extern "C" fn lc_command(input:*const c_char)->*mut c_char {
+    let output=std::panic::catch_unwind(|| {
+        if input.is_null(){return json!({"ok":false,"error":"輸入指標為空"}).to_string();}
+        match CStr::from_ptr(input).to_str(){Ok(text)=>dispatch(text),Err(_)=>json!({"ok":false,"error":"輸入不是 UTF-8"}).to_string()}
+    }).unwrap_or_else(|_|json!({"ok":false,"error":"核心發生內部錯誤"}).to_string());
+    CString::new(output).unwrap().into_raw()
+}
+
+/// 僅釋放 lc_command 配置的回傳字串，不接受其他配置器的指標。
+/// # Safety
+/// pointer 必須是尚未釋放的 lc_command 回傳值，且只能釋放一次。
+#[no_mangle]
+pub unsafe extern "C" fn lc_string_free(pointer:*mut c_char){if !pointer.is_null(){drop(CString::from_raw(pointer));}}
