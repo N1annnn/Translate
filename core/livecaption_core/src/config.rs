@@ -9,6 +9,8 @@ pub struct Settings {
     pub audio_device_id: String,
     pub source_language: String,
     pub translation_provider: String,
+    pub translation_device: String,
+    pub speech_backend: String,
     pub local_server_path: String,
     pub local_model_path: String,
     pub offline_python_path: String,
@@ -21,6 +23,9 @@ pub struct Settings {
     pub overlap_seconds: f64,
     pub voice_threshold: f64,
     pub queue_limit: usize,
+    pub speech_timeout_seconds: f64,
+    pub translation_timeout_seconds: f64,
+    pub cpu_threads: usize,
     pub context_characters: usize,
     pub subtitle_seconds: f64,
     pub font_size: f64,
@@ -43,10 +48,10 @@ impl Default for Settings {
     /// 預設採免費本機模式，啟動時不擷取音訊、不開啟雲端。
     fn default() -> Self {
         Self { schema_version: 1, audio_device_id: "default".into(), source_language: "auto".into(),
-            translation_provider: "local".into(), local_server_path: String::new(), local_model_path: String::new(),
+            translation_provider: "local".into(), translation_device: "auto".into(), speech_backend: "cpu".into(), local_server_path: String::new(), local_model_path: String::new(),
             offline_python_path: String::new(), offline_bridge_path: String::new(), offline_models_path: String::new(),
-            save_history: false, light_theme: false, segment_seconds: 4.0, silence_seconds: 0.6, overlap_seconds: 0.2,
-            voice_threshold: 0.009, queue_limit: 6, context_characters: 2000, subtitle_seconds: 7.0,
+            save_history: false, light_theme: false, segment_seconds: 1.5, silence_seconds: 0.35, overlap_seconds: 0.2,
+            voice_threshold: 0.009, queue_limit: 2, speech_timeout_seconds: 15.0, translation_timeout_seconds: 15.0, cpu_threads: 0, context_characters: 2000, subtitle_seconds: 7.0,
             font_size: 32.0, source_font_size: 20.0, background_opacity: 0.7, bilingual: true, overlay_enabled: true,
             overlay_bounds:Vec::new(), click_through:false, overlay_locked:false, font_family:String::new(),
             text_color:"#FFFFFF".into(),source_color:"#B8C7DF".into(),subtitle_lines:3,
@@ -57,11 +62,17 @@ impl Default for Settings {
 impl Settings {
     /// 限制佇列、模型輸入及字幕外觀，拒絕不支援的 Provider。
     pub fn validate(&mut self) -> Result<(), String> {
+        if [self.segment_seconds, self.silence_seconds, self.overlap_seconds, self.voice_threshold, self.speech_timeout_seconds, self.translation_timeout_seconds, self.subtitle_seconds, self.font_size, self.source_font_size, self.background_opacity].iter().any(|v| !v.is_finite()) {
+            return Err("時間、音量及外觀設定必須是有限數值".into());
+        }
         self.segment_seconds = self.segment_seconds.clamp(1.0, 20.0);
         self.silence_seconds = self.silence_seconds.clamp(0.2, 2.0);
         self.overlap_seconds = self.overlap_seconds.clamp(0.0, 0.5);
         self.voice_threshold = self.voice_threshold.clamp(0.001, 0.1);
         self.queue_limit = self.queue_limit.clamp(1, 20);
+        self.speech_timeout_seconds = self.speech_timeout_seconds.clamp(2.0, 120.0);
+        self.translation_timeout_seconds = self.translation_timeout_seconds.clamp(2.0, 120.0);
+        self.cpu_threads = self.cpu_threads.min(16);
         self.context_characters = self.context_characters.min(8000);
         self.subtitle_seconds = self.subtitle_seconds.clamp(1.0, 30.0);
         self.font_size = self.font_size.clamp(14.0, 80.0);
@@ -72,10 +83,18 @@ impl Settings {
         if !["local", "source"].contains(&self.translation_provider.as_str()) {
             return Err("Flutter / Rust 版本目前只啟用免費本機翻譯或僅辨識模式".into());
         }
+        if !["auto", "cpu", "cuda"].contains(&self.translation_device.as_str()) || !["cpu", "cuda"].contains(&self.speech_backend.as_str()) {
+            return Err("不支援的本機運算裝置".into());
+        }
         if self.device_name.chars().count() > 80 || self.dictionary_profile.chars().count() > 80 {
             return Err("裝置或設定檔名稱過長".into());
         }
         Ok(())
+    }
+
+    /// 自動模式保留部分 CPU 給音訊與畫面，避免兩個本機模型同時占滿所有核心。
+    pub fn inference_threads(&self) -> usize {
+        if self.cpu_threads > 0 { self.cpu_threads } else { (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) / 2).clamp(1, 4) }
     }
 
     /// 損壞設定保留原檔並回報錯誤，避免無聲覆寫使用者內容。

@@ -1,88 +1,166 @@
-use crate::{audio::Segmenter, capture, config::Settings, providers::{Processes,Translator,Whisper}, store::Store, text::{Caption,Context}};
+use crate::{audio::{Segment,Segmenter}, capture, config::Settings, diagnostics::Diagnostics, providers::{Processes,Translator,Whisper}, queue::LatestQueue, store::Store, text::{Caption,Context}};
 use serde::Serialize;
-use std::{collections::VecDeque, path::PathBuf, sync::{Arc,Mutex,mpsc::{sync_channel,RecvTimeoutError},atomic::{AtomicBool,AtomicUsize,Ordering}}, thread::{self,JoinHandle},time::{Duration,Instant}};
+use std::{collections::VecDeque, panic::{catch_unwind,AssertUnwindSafe}, path::PathBuf, sync::{Arc,Mutex,MutexGuard,atomic::{AtomicBool,Ordering}}, thread::{self,JoinHandle},time::{Duration,Instant}};
 
-/// UI 只讀真正的工作階段結果，不建立展示字幕或模擬效能數值。
+/// 字幕原文與譯文分開更新；只有完成的譯文進入歷史與延遲統計。
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct LiveState {
-    pub running:bool, pub status:String, pub captions:VecDeque<Caption>, pub peak:f32,
-    pub waveform:Vec<f32>, pub queued:usize, pub overloads:usize, pub average_ms:f64, pub p95_ms:f64,
+    pub running:bool, pub status:String, pub captions:VecDeque<Caption>, pub preview:Option<Caption>,
+    pub error:Option<String>, pub translation_device:String, pub peak:f32, pub waveform:Vec<f32>, pub queued:usize,
+    pub overloads:usize, pub average_ms:f64, pub p95_ms:f64,
     #[serde(skip)] latencies:VecDeque<f64>,
 }
 impl Default for LiveState {
-    /// 未擷取時只顯示零音量及空白字幕。
-    fn default()->Self {Self{running:false,status:"已停止 · 尚未擷取音訊".into(),captions:VecDeque::new(),peak:0.0,waveform:vec![0.0;64],queued:0,overloads:0,average_ms:0.0,p95_ms:0.0,latencies:VecDeque::new()}}
+    fn default()->Self {Self{running:false,status:"已停止 · 尚未擷取音訊".into(),captions:VecDeque::new(),preview:None,error:None,translation_device:"未載入".into(),peak:0.0,waveform:vec![0.0;64],queued:0,overloads:0,average_ms:0.0,p95_ms:0.0,latencies:VecDeque::new()}}
+}
+impl LiveState {
+    /// 原文辨識一完成就公開，不等待上一段翻譯結束。
+    pub fn begin_caption(&mut self,caption:Caption) {self.preview=Some(caption);}
+    /// 舊片段的譯文完成時，不移除較新片段正在更新的原文。
+    pub fn complete_caption(&mut self,caption:Caption) {
+        if self.preview.as_ref().is_some_and(|p|p.session_id==caption.session_id && p.sequence==caption.sequence) {self.preview=None;}
+        self.latencies.push_back(caption.end_to_end_ms);while self.latencies.len()>500 {self.latencies.pop_front();}
+        let mut sorted=self.latencies.iter().copied().collect::<Vec<_>>();sorted.sort_by(f64::total_cmp);
+        self.average_ms=sorted.iter().sum::<f64>()/sorted.len() as f64;
+        self.p95_ms=sorted[((sorted.len() as f64*0.95).ceil() as usize).saturating_sub(1)];
+        self.captions.push_back(caption);while self.captions.len()>100 {self.captions.pop_front();}
+    }
+}
+fn live(shared:&Arc<Mutex<LiveState>>)->MutexGuard<'_,LiveState> {shared.lock().unwrap_or_else(|e|e.into_inner())}
+
+struct TranslationJob {caption:Caption,captured_at:Instant,duration:f64}
+
+/// 所有子執行緒都在取消模型 I/O 後 join；錯誤與 panic 也走同一清理流程。
+struct Workers {active:Arc<AtomicBool>,processes:Processes,threads:Vec<JoinHandle<()>>}
+impl Drop for Workers {
+    fn drop(&mut self) {
+        self.active.store(false,Ordering::Release);self.processes.stop();
+        for worker in self.threads.drain(..) {let _=worker.join();}
+    }
 }
 
-/// 工作階段擁有模型與音訊執行緒，停止完成後才允許重啟。
-pub struct Session { active:Arc<AtomicBool>, processes:Processes, worker:Option<JoinHandle<()>> }
+fn pressure(shared:&Arc<Mutex<LiveState>>,audio:&LatestQueue<Segment>,text:&LatestQueue<TranslationJob>) {
+    let(a,ad)=audio.stats();let(t,td)=text.stats();let mut state=live(shared);
+    state.queued=a+t;state.overloads=ad+td;
+}
+
+/// 不讓背景 panic 演變為無聲停工；錯誤只保留在本工作階段與安全診斷。
+fn fail(shared:&Arc<Mutex<LiveState>>,active:&AtomicBool,processes:&Processes,diagnostics:&Diagnostics,stage:&str,error:String) {
+    if active.swap(false,Ordering::AcqRel) {
+        diagnostics.event(stage,"failed",None,None);
+        {let mut state=live(shared);state.error=Some(error.clone());state.status=error;}
+        processes.stop();
+    }
+}
+fn guarded(work:impl FnOnce()->Result<(),String>)->Result<(),String> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_|Err("背景核心發生內部錯誤，已停止工作階段；請查看 diagnostics".into()))
+}
+
+/// 語音辨識與翻譯分成兩個有界階段，慢翻譯不堵住音訊與原文更新。
+fn run_session(root:PathBuf,settings:Settings,store:Store,shared:Arc<Mutex<LiveState>>,active:Arc<AtomicBool>,processes:Processes,diagnostics:Diagnostics)->Result<(),String> {
+    let mut workers=Workers{active:active.clone(),processes:processes.clone(),threads:Vec::new()};
+    let speech=Whisper::start(&settings,&root,&processes)?;
+    live(&shared).status="正在載入免費離線翻譯套件".into();
+    let translator=if settings.translation_provider=="local" {Some(Translator::start(&settings,&root,&processes)?)} else {None};
+    live(&shared).translation_device=translator.as_ref().map(|t|t.device.clone()).unwrap_or_else(||"僅原文".into());
+    if !active.load(Ordering::Acquire) {return Ok(());}
+    diagnostics.event("pipeline","ready",None,None);
+    let audio=Arc::new(LatestQueue::<Segment>::new(settings.queue_limit));
+    let text=Arc::new(LatestQueue::<TranslationJob>::new(settings.queue_limit));
+    let input=audio.clone();let text_meter=text.clone();let input_active=active.clone();let input_shared=shared.clone();
+    let input_processes=processes.clone();let input_diagnostics=diagnostics.clone();let device=settings.audio_device_id.clone();
+    let mut segmenter=Segmenter::new(settings.clone());
+    workers.threads.push(thread::Builder::new().name("WASAPI Loopback".into()).spawn(move|| {
+        let result=guarded(||capture::run(&device,input_active.clone(),|samples| {
+            {let mut state=live(&input_shared);state.peak=samples.iter().fold(0.0f32,|a,b|a.max(b.abs()));
+             state.waveform=(0..64).map(|i|samples.get(i*samples.len()/64).copied().unwrap_or(0.0)).collect();}
+            for segment in segmenter.push(&samples) {input.push(segment);}
+            pressure(&input_shared,&input,&text_meter);
+        },|message| {if live(&input_shared).error.is_none(){live(&input_shared).status=message;}}));
+        if let Err(error)=result {fail(&input_shared,&input_active,&input_processes,&input_diagnostics,"audio",error);}
+        input.close();
+    }).map_err(|_|"無法建立音訊執行緒")?);
+
+    if let Some(mut translator)=translator {
+        let output=text.clone();let audio_meter=audio.clone();let output_active=active.clone();let output_shared=shared.clone();
+        let output_processes=processes.clone();let output_diagnostics=diagnostics.clone();let output_store=store.clone();let output_settings=settings.clone();
+        workers.threads.push(thread::Builder::new().name("Local translation".into()).spawn(move|| {
+            let result=guarded(|| {
+                while output_active.load(Ordering::Acquire) {
+                    let Some(mut job)=output.latest(Duration::from_millis(100)) else {continue;};
+                    pressure(&output_shared,&audio_meter,&output);
+                    live(&output_shared).status="原文已更新 · 本機翻譯中".into();
+                    let clock=Instant::now();
+                    job.caption.translation=translator.translate(&job.caption.source,&job.caption.language,&output_store.terms(&output_settings.dictionary_profile)?)?;
+                    live(&output_shared).translation_device=translator.device.clone();
+                    job.caption.translation_ms=clock.elapsed().as_secs_f64()*1000.0;
+                    job.caption.end_to_end_ms=job.captured_at.elapsed().as_secs_f64()*1000.0+job.duration*1000.0;
+                    if !output_active.load(Ordering::Acquire) {break;}
+                    if output_settings.save_history {output_store.save_caption(&job.caption)?;}
+                    let mut state=live(&output_shared);state.complete_caption(job.caption);state.status="譯文已更新 · 等待下一段語音".into();
+                }
+                Ok(())
+            });
+            if let Err(error)=result {fail(&output_shared,&output_active,&output_processes,&output_diagnostics,"translation",error);}
+        }).map_err(|_|"無法建立翻譯執行緒")?);
+    }
+
+    let session_id=format!("{}-{}",chrono::Utc::now().timestamp_micros(),std::process::id());
+    let mut context=Context::new(settings.context_characters);
+    while active.load(Ordering::Acquire) {
+        let Some(segment)=audio.latest(Duration::from_millis(100)) else {continue;};
+        pressure(&shared,&audio,&text);
+        live(&shared).status="本機語音辨識中".into();let clock=Instant::now();
+        let(recognized,language)=speech.recognize(&segment.samples,&settings.source_language)?;
+        if !active.load(Ordering::Acquire) {break;}
+        let source=context.deduplicate(&recognized,segment.start_seconds,segment.end_seconds);
+        if source.is_empty() {continue;}
+        let duration=segment.end_seconds-segment.start_seconds;
+        let caption=Caption{session_id:session_id.clone(),sequence:segment.sequence,start_seconds:segment.start_seconds,end_seconds:segment.end_seconds,
+            translation:if settings.translation_provider=="source"{source.clone()}else{String::new()},source,language,speech_model:"whisper.cpp".into(),
+            translation_model:if settings.translation_provider=="local"{"Argos + OpenCC"}else{"僅辨識原文"}.into(),
+            speech_ms:clock.elapsed().as_secs_f64()*1000.0,translation_ms:0.0,
+            end_to_end_ms:segment.captured_at.elapsed().as_secs_f64()*1000.0+duration*1000.0,source_device:settings.device_name.clone()};
+        if settings.translation_provider=="local" {
+            live(&shared).begin_caption(caption.clone());
+            text.push(TranslationJob{caption,captured_at:segment.captured_at,duration});
+        } else {
+            if settings.save_history {store.save_caption(&caption)?;}
+            live(&shared).complete_caption(caption);
+        }
+        pressure(&shared,&audio,&text);
+    }
+    audio.close();text.close();Ok(())
+}
+
+/// 工作階段完整釋放後才允許再開始；模型錯誤不關閉應用程式視窗。
+pub struct Session {active:Arc<AtomicBool>,stop_requested:Arc<AtomicBool>,processes:Processes,worker:Option<JoinHandle<()>>}
 impl Session {
-    /// 載入模型與推論在背景執行，Flutter 不承擔音訊處理工作。
-    pub fn start(root:PathBuf,settings:Settings,store:Store,shared:Arc<Mutex<LiveState>>)->Result<Self,String> {
+    pub fn start(root:PathBuf,mut settings:Settings,store:Store,shared:Arc<Mutex<LiveState>>)->Result<Self,String> {
+        settings.validate()?;
         if !cfg!(target_os="windows") {return Err("此版本的原生音訊來源尚未接入本平台".into());}
         if settings.local_server_path.is_empty() || settings.local_model_path.is_empty() {return Err("請先到 AI 模型頁安裝免費本機辨識引擎與模型".into());}
-        let active=Arc::new(AtomicBool::new(true)); let processes=Processes::new();
-        let running=active.clone(); let children=processes.clone();
-        {let mut state=shared.lock().unwrap();state.running=true;state.status="正在載入本機模型".into();state.overloads=0;state.queued=0;state.latencies.clear();}
+        let active=Arc::new(AtomicBool::new(true));let stop_requested=Arc::new(AtomicBool::new(false));let stopping=stop_requested.clone();let processes=Processes::new();
+        {let mut state=live(&shared);state.running=true;state.status="正在載入本機模型".into();state.error=None;state.preview=None;state.captions.clear();state.overloads=0;state.queued=0;state.average_ms=0.0;state.p95_ms=0.0;state.latencies.clear();}
+        let running=active.clone();let children=processes.clone();let diagnostics=Diagnostics::new(&root);let start_state=shared.clone();
+        diagnostics.event("pipeline","starting",None,None);
         let worker=thread::Builder::new().name("LiveCaption inference".into()).spawn(move|| {
-            let result=(|| {
-                let speech=Whisper::start(&settings,&root,&children)?;
-                let mut translator=if settings.translation_provider=="local" {Some(Translator::start(&settings,&root,&children)?)} else {None};
-                if !running.load(Ordering::Relaxed) {return Ok::<(),String>(());}
-                let (sender,receiver)=sync_channel(settings.queue_limit);
-                let pending=Arc::new(AtomicUsize::new(0)); let input_pending=pending.clone();
-                let capture_active=running.clone(); let meter=shared.clone(); let status=shared.clone();
-                let device=settings.audio_device_id.clone(); let mut segmenter=Segmenter::new(settings.clone());
-                let capture=thread::Builder::new().name("WASAPI Loopback".into()).spawn(move|| {
-                    capture::run(&device,capture_active,|samples| {
-                        {
-                            let mut live=meter.lock().unwrap(); live.peak=samples.iter().fold(0.0f32,|a,b|a.max(b.abs()));
-                            live.waveform=(0..64).map(|i|samples.get(i*samples.len()/64.max(1)).copied().unwrap_or(0.0)).collect();
-                        }
-                        for segment in segmenter.push(&samples) {
-                            input_pending.fetch_add(1,Ordering::Relaxed);
-                            if sender.try_send(segment).is_err() {
-                                input_pending.fetch_sub(1,Ordering::Relaxed);
-                                let mut live=meter.lock().unwrap(); live.overloads+=1; live.status="佇列滿載，已略過片段；請改用較小模型".into();
-                            }
-                            meter.lock().unwrap().queued=input_pending.load(Ordering::Relaxed);
-                        }
-                    },|message| {status.lock().unwrap().status=message;})
-                }).map_err(|e|e.to_string())?;
-                let session_id=format!("{}-{}",chrono::Utc::now().timestamp_micros(),std::process::id());
-                let mut context=Context::new(settings.context_characters);
-                while running.load(Ordering::Relaxed) {
-                    let segment=match receiver.recv_timeout(Duration::from_millis(100)) {Ok(s)=>s,Err(RecvTimeoutError::Timeout)=>continue,Err(_)=>break};
-                    pending.fetch_sub(1,Ordering::Relaxed); shared.lock().unwrap().queued=pending.load(Ordering::Relaxed);
-                    let work=(|| {
-                        shared.lock().unwrap().status="本機語音辨識中".into(); let clock=Instant::now();
-                        let (text,language)=speech.recognize(&segment.samples,&settings.source_language)?; let speech_ms=clock.elapsed().as_secs_f64()*1000.0;
-                        let source=context.deduplicate(&text,segment.start_seconds,segment.end_seconds); if source.is_empty() {return Ok::<(),String>(());}
-                        let clock=Instant::now(); shared.lock().unwrap().status="本機翻譯中".into();
-                        let translation=if let Some(provider)=translator.as_mut() {provider.translate(&source,&language,&store.terms(&settings.dictionary_profile)?)?} else {source.clone()};
-                        let translation_ms=clock.elapsed().as_secs_f64()*1000.0;
-                        let caption=Caption{session_id:session_id.clone(),sequence:segment.sequence,start_seconds:segment.start_seconds,end_seconds:segment.end_seconds,
-                            source,translation,language,speech_model:"whisper.cpp".into(),translation_model:if translator.is_some(){"Argos + OpenCC"}else{"僅辨識原文"}.into(),
-                            speech_ms,translation_ms,end_to_end_ms:segment.captured_at.elapsed().as_secs_f64()*1000.0+(segment.end_seconds-segment.start_seconds)*1000.0,source_device:settings.device_name.clone()};
-                        context.add(&caption.source,&caption.translation); if settings.save_history {store.save_caption(&caption)?;}
-                        let mut live=shared.lock().unwrap();live.latencies.push_back(caption.end_to_end_ms);while live.latencies.len()>500 {live.latencies.pop_front();}
-                        let mut sorted=live.latencies.iter().copied().collect::<Vec<_>>();sorted.sort_by(f64::total_cmp);
-                        live.average_ms=sorted.iter().sum::<f64>()/sorted.len() as f64;live.p95_ms=sorted[((sorted.len() as f64*0.95).ceil() as usize).saturating_sub(1)];
-                        live.captions.push_back(caption);while live.captions.len()>100 {live.captions.pop_front();}live.status="等待下一段語音".into();Ok(())
-                    })();
-                    if let Err(error)=work {if running.load(Ordering::Relaxed) {shared.lock().unwrap().status=error;}}
-                }
-                let _=capture.join();Ok(())
-            })();
-            children.stop();let mut live=shared.lock().unwrap();live.running=false;live.queued=0;live.peak=0.0;live.waveform.fill(0.0);
-            live.status=match result {Err(error) if running.load(Ordering::Relaxed)=>error,_=>"已停止 · 沒有擷取音訊".into()};running.store(false,Ordering::Relaxed);
-        }).map_err(|e|e.to_string())?;
-        Ok(Self{active,processes,worker:Some(worker)})
+            let result=guarded(||run_session(root,settings,store,shared.clone(),running.clone(),children.clone(),diagnostics.clone()));
+            // run_session 的清理會設定取消，因此直接檢查尚未記錄的錯誤。
+            if let Err(error)=result {
+                let mut state=live(&shared);
+                if !stopping.load(Ordering::Acquire) && state.error.is_none() {state.error=Some(error);diagnostics.event("pipeline","failed",None,None);}
+            }
+            children.stop();running.store(false,Ordering::Release);
+            let mut state=live(&shared);state.running=false;state.queued=0;state.preview=None;state.peak=0.0;state.waveform.fill(0.0);
+            state.status=state.error.clone().unwrap_or_else(||"已停止 · 沒有擷取音訊".into());
+            diagnostics.event("pipeline","stopped",None,None);
+        }).map_err(|_|{let mut state=live(&start_state);state.running=false;state.status="無法建立字幕工作階段".into();state.status.clone()})?;
+        Ok(Self{active,stop_requested,processes,worker:Some(worker)})
     }
-    /// 先取消模型 I/O 再等待來源與推論釋放，避免殘留背景錄音。
-    pub fn stop(&mut self) {self.active.store(false,Ordering::Relaxed);self.processes.stop();if let Some(worker)=self.worker.take(){let _=worker.join();}}
-    /// 判斷工作階段是否仍有效，失敗後允許明確重啟。
-    pub fn running(&self)->bool {self.active.load(Ordering::Relaxed)}
+    /// 取消先解除本程式啟動的推論 I/O，再等待背景工作結束。
+    pub fn stop(&mut self) {self.stop_requested.store(true,Ordering::Release);self.active.store(false,Ordering::Release);self.processes.stop();if let Some(worker)=self.worker.take(){let _=worker.join();}}
+    pub fn running(&self)->bool {self.active.load(Ordering::Acquire)}
 }
 impl Drop for Session {fn drop(&mut self){self.stop();}}

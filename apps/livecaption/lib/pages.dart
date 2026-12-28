@@ -23,12 +23,13 @@ class _FeaturePageState extends State<FeaturePage> {
   List<Map<String, dynamic>>? rows;
   List<Map<String, dynamic>>? devices;
   String model = 'tiny';
+  String runtime = 'cpu';
   Map<String, dynamic>? editing;
   AppController get c => widget.controller;
   Map<String, dynamic> get s => c.settings;
 
   @override
-  void initState() { super.initState(); if (widget.index == 1) _loadDevices(); if (widget.index == 4 || widget.index == 5) _loadRows(); }
+  void initState() { super.initState(); runtime = s['speechBackend'] as String? ?? 'cpu'; if (widget.index == 1) _loadDevices(); if (widget.index == 4 || widget.index == 5) _loadRows(); }
 
   /// 裝置與資料表來自 Rust 真實查詢，不建立展示資料。
   Future<void> _loadDevices() async { final data = await c.invoke({'op': 'devices'}); if (mounted && data is List) setState(() => devices = data.map((e) => Map<String, dynamic>.from(e as Map)).toList()); }
@@ -43,7 +44,12 @@ class _FeaturePageState extends State<FeaturePage> {
     key: ValueKey('$key:${s[key]}'), initialValue: s[key]?.toString() ?? '', decoration: InputDecoration(labelText: label, helperText: '按 Enter 保存'),
     keyboardType: numeric ? TextInputType.number : TextInputType.text,
     onFieldSubmitted: (value) { final number = num.tryParse(value); if (!numeric || number != null) c.save({key: numeric ? number : value}); }));
-  Widget check(String text, String key) => SwitchListTile.adaptive(contentPadding: EdgeInsets.zero, title: Text(text), value: s[key] == true, onChanged: (value) => c.save({key: value}));
+  Widget check(String text, String key) => SwitchListTile.adaptive(contentPadding: EdgeInsets.zero, title: Text(text), value: s[key] == true, onChanged: (value) async {
+    await c.save({key: value});
+    if (key == 'overlayEnabled' && value && c.running) {
+      try { await widget.subtitles.show(); } catch (_) { c.reportError('原生字幕視窗無法開啟，請查看主畫面字幕與診斷紀錄。'); }
+    }
+  });
   Widget choice(String label, String key, Map<String, String> values) => Padding(padding: const EdgeInsets.only(bottom: 16), child: DropdownButtonFormField<String>(
     key: ValueKey('$key:${s[key]}'), initialValue: values.containsKey(s[key]) ? s[key] as String : values.keys.first,
     decoration: InputDecoration(labelText: label), items: values.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(), onChanged: (value) { if (value != null) c.save({key: value}); }));
@@ -59,20 +65,26 @@ class _FeaturePageState extends State<FeaturePage> {
   List<Widget> _live() => [
     note('將正在播放的內容，轉為看得懂的繁體中文字幕。'),
     Wrap(spacing: 12, runSpacing: 10, children: [
-      FilledButton.icon(onPressed: c.busy ? null : () async { if (!c.running && Platform.isWindows && s['overlayEnabled'] == true) await widget.subtitles.show(); await c.toggle(); }, icon: Icon(c.running ? Icons.stop : Icons.play_arrow), label: Text(c.running ? '停止翻譯' : '開始翻譯')),
+      FilledButton.icon(onPressed: c.busy ? null : () async {
+        await c.toggle();
+        if (c.running && Platform.isWindows && s['overlayEnabled'] == true) {
+          try { await widget.subtitles.show(); } catch (_) { c.reportError('字幕子視窗無法開啟，主畫面仍可顯示字幕。'); }
+        }
+      }, icon: Icon(c.running ? Icons.stop : Icons.play_arrow), label: Text(c.running ? '停止翻譯' : '開始翻譯')),
       OutlinedButton.icon(onPressed: () => widget.onNavigate(2), icon: const Icon(Icons.memory), label: const Text('設定 AI 模型')),
     ]),
     const SizedBox(height: 22),
     note('辨識：whisper.cpp（本機）　翻譯：${s['translationProvider'] == 'local' ? 'Argos＋OpenCC（本機）' : '僅辨識原文'}\n來源：${s['sourceLanguage']}　目標：繁體中文（台灣）'),
     SizedBox(height: 88, child: CustomPaint(painter: _Waveform((c.live['waveform'] as List? ?? []).map((e) => (e as num).toDouble()).toList(), Theme.of(context).colorScheme.primary))),
     if (Platform.isWindows) check('顯示桌面字幕', 'overlayEnabled'),
-    if (c.captions.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 35), child: note('尚無字幕。首次使用請到「AI 模型」下載辨識模型，並完成免費離線翻譯設定。\n開始前不會擷取音訊，也不會產生付費請求。')),
-    for (final caption in c.captions.reversed.take(10)) Container(margin: const EdgeInsets.only(bottom: 16), padding: const EdgeInsets.all(18),
+    if (c.displayCaptions.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 35), child: note('尚無字幕。首次使用請到「AI 模型」下載辨識模型，並完成免費離線翻譯設定。\n開始前不會擷取音訊，也不會產生付費請求。')),
+    if (c.live['error'] != null) note('工作階段已停止：${c.live['error']}\n資料目錄的 diagnostics 資料夾保留不含字幕的階段與退出碼。'),
+    for (final caption in c.displayCaptions.reversed.take(10)) Container(margin: const EdgeInsets.only(bottom: 16), padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('${(caption['startSeconds'] as num).toStringAsFixed(1)}s · ${caption['language']}', style: Theme.of(context).textTheme.labelSmall),
         const SizedBox(height: 6), SelectableText(caption['source'].toString(), style: Theme.of(context).textTheme.bodyMedium),
-        const SizedBox(height: 10), SelectableText(caption['translation'].toString(), style: Theme.of(context).textTheme.titleLarge?.copyWith(height: 1.5)),
+        const SizedBox(height: 10), SelectableText(caption['translation'].toString().isEmpty ? '翻譯中…' : caption['translation'].toString(), style: Theme.of(context).textTheme.titleLarge?.copyWith(height: 1.5)),
       ])),
   ];
 
@@ -88,12 +100,18 @@ class _FeaturePageState extends State<FeaturePage> {
     choice('來源語言', 'sourceLanguage', {'auto': '自動辨識', 'ko': '韓文', 'ja': '日文', 'en': '英文', 'zh': '中文'}),
     choice('翻譯引擎', 'translationProvider', {'local': 'Argos＋OpenCC（免費本機）', 'source': '僅辨識原文（不翻譯）'}),
     section('本機語音辨識'),
+    DropdownButtonFormField<String>(initialValue: runtime, decoration: const InputDecoration(labelText: '要安裝的辨識引擎'),
+      items: const [DropdownMenuItem(value: 'cpu', child: Text('CPU（通用）')), DropdownMenuItem(value: 'cuda', child: Text('NVIDIA CUDA 12.4（引擎約 640 MB）'))],
+      onChanged: c.running || c.downloading ? null : (value) { if (value != null) setState(() => runtime = value); }),
+    const SizedBox(height: 12),
     DropdownButtonFormField<String>(initialValue: model, decoration: const InputDecoration(labelText: '下載多語言模型'),
       items: ['tiny', 'base', 'small', 'medium', 'large-v3'].map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(), onChanged: (value) { if (value != null) setState(() => model = value); }),
-    const SizedBox(height: 12), Align(alignment: Alignment.centerLeft, child: FilledButton.icon(onPressed: c.downloading || c.running ? null : () => c.invoke({'op': 'setupSpeech', 'model': model}, snapshot: true), icon: const Icon(Icons.download), label: Text(c.downloading ? '下載及驗證中…' : '安裝官方 CPU 引擎並下載模型'))),
-    const SizedBox(height: 18), note('下載來源為 whisper.cpp 官方發布與 Hugging Face，啟用前會核對上游 SHA-256。CPU 可先試 tiny／base；GPU 加速尚未自動配置。'),
+    const SizedBox(height: 12), Align(alignment: Alignment.centerLeft, child: FilledButton.icon(onPressed: c.downloading || c.running ? null : () => c.invoke({'op': 'setupSpeech', 'model': model, 'runtime': runtime}, snapshot: true), icon: const Icon(Icons.download), label: Text(c.downloading ? '下載及驗證中…' : '安裝選定引擎並下載模型'))),
+    const SizedBox(height: 18), note('來源為 whisper.cpp 官方發布與 Hugging Face，啟用前核對 SHA-256。CPU 可先試 tiny／base。NVIDIA 顯卡可選 CUDA 引擎，需相容驅動；是否成功加速須於該機驗證。'),
     field('whisper-server.exe 路徑', 'localServerPath'), field('辨識模型路徑', 'localModelPath'),
     section('免費離線翻譯'),
+    choice('翻譯運算裝置（下一次開始生效）', 'translationDevice', {'auto': '自動：GPU 可用時優先，失敗回 CPU', 'cpu': 'CPU INT8', 'cuda': 'NVIDIA CUDA（缺依賴時回報錯誤）'}),
+    note('本次翻譯裝置：${c.live['translationDevice'] ?? '未載入'}。辨識與翻譯分開運作，GPU 依賴不齊時可保留 CPU 翻譯。'),
     note('開發版本請執行 scripts/setup-offline.ps1，安裝 Argos、OpenCC 及英／韓／日翻譯模型。韓文、日文會經英文轉譯，品質可能低於大型語言模型。'),
     field('翻譯 Python 路徑', 'offlinePythonPath'), field('Argos bridge 路徑', 'offlineBridgePath'), field('翻譯語言模型資料夾', 'offlineModelsPath'),
     section('選用雲端服務'), note('雲端 Provider 尚未移植到 Flutter／Rust 版本，目前沒有可觸發付費請求的操作。'),
@@ -157,11 +175,14 @@ class _FeaturePageState extends State<FeaturePage> {
   ];
 
   List<Widget> _performance() => [
+    Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(onPressed: c.running ? null : () => c.save({'segmentSeconds': 1.5, 'silenceSeconds': .35, 'queueLimit': 2, 'cpuThreads': 0}), icon: const Icon(Icons.speed), label: const Text('套用低延遲設定'))),
+    note('原文先更新，譯文完成後補上。過載時略過舊片段以跟上現場；略過數：${c.live['overloads'] ?? 0}。實際速度取決於 CPU、語言及模型大小。'),
     note('等待佇列：${c.live['queued']} 段　過載略過：${c.live['overloads']} 段'),
     note(c.captions.isEmpty ? '尚無可測量的字幕延遲。' : '平均字幕處理延遲：${(c.live['averageMs'] as num).toStringAsFixed(0)} ms\nP95：${(c.live['p95Ms'] as num).toStringAsFixed(0)} ms'),
     note('此軟體計時包含分段等待至譯文可用，不等同螢幕呈現或聲卡硬體延遲。CPU／GPU／記憶體監測尚未接入。'),
     field('最大分段秒數', 'segmentSeconds', numeric: true), field('語句結束靜音秒數', 'silenceSeconds', numeric: true), field('重疊秒數', 'overlapSeconds', numeric: true),
     field('語音前置能量門檻', 'voiceThreshold', numeric: true), field('最大等待片段數', 'queueLimit', numeric: true),
+    field('模型 CPU 執行緒（0＝自動）', 'cpuThreads', numeric: true), field('辨識逾時秒數', 'speechTimeoutSeconds', numeric: true), field('翻譯逾時秒數', 'translationTimeoutSeconds', numeric: true),
   ];
   List<Widget> _usage() => [note('目前全部使用本機辨識與本機翻譯，沒有 API 使用費，也沒有付費請求。'), note('此版本未提供雲端用量統計。之後啟用付費 Provider 時，必須先設定憑證、同意資料傳輸並確認模型費率與預算。')];
   List<Widget> _devices() => [note('跨裝置字幕傳輸正在接入新架構。Windows／iOS 共用字幕格式已建立；此畫面目前尚未開啟監聽埠或建立連線。'), note('TLS 配對、裝置授權與 iOS 接收測試完成後才會提供啟用操作。')];
@@ -169,7 +190,8 @@ class _FeaturePageState extends State<FeaturePage> {
     section('進階功能'), for (final index in [1, 2, 3, 4, 6, 7, 10]) ListTile(contentPadding: EdgeInsets.zero, title: Text(['', '音訊來源', 'AI 模型', '字幕外觀', '專有名詞', '', '效能監控', '使用量統計', '', '', '關於程式'][index]), trailing: const Icon(Icons.chevron_right), onTap: () => widget.onNavigate(index)),
     section('本機資料位置'), SelectableText(c.state['dataDirectory'].toString()), TextButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: c.state['dataDirectory'].toString())), icon: const Icon(Icons.copy), label: const Text('複製資料路徑')),
   ];
-  List<Widget> _about() => [section('LiveCaption AI 0.1.0 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
+  List<Widget> _about() => [section('LiveCaption AI 0.1.1 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
+    note('版本識別：Flutter／Rust · 低延遲與穩定性修正版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
     note('依原 TXT 的跨平台方向開發，目前仍有未完成的驗收項目，並非已通過全部測試的商品發布版。'),
     for (final limitation in c.state['limitations'] as List? ?? []) note('• $limitation'),
     note('隱私：不自動錄音、不自動開啟雲端，也不保存原始音訊。模型下載會連線到官方來源，擷取與模型工作可明確停止。'),

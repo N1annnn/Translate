@@ -2,10 +2,13 @@
 pub mod audio;
 pub mod capture;
 pub mod config;
+pub mod diagnostics;
 pub mod engine;
 pub mod models;
+pub mod native_overlay;
 pub mod overlay;
 pub mod providers;
+pub mod queue;
 pub mod store;
 pub mod text;
 
@@ -15,7 +18,7 @@ use serde_json::{json,Value};
 use std::{ffi::{CStr,CString,c_char},fs,path::PathBuf,sync::{Arc,Mutex,OnceLock},thread};
 
 /// 全域僅保存單一 App 內容；模型與音訊的工作由有界工作階段管理。
-struct Backend {root:PathBuf,settings:Arc<Mutex<Settings>>,store:store::Store,live:Arc<Mutex<LiveState>>,session:Option<Session>,download_busy:Arc<Mutex<bool>>}
+struct Backend {root:PathBuf,settings:Arc<Mutex<Settings>>,store:store::Store,live:Arc<Mutex<LiveState>>,session:Option<Session>,overlay:Option<native_overlay::Overlay>,download_busy:Arc<Mutex<bool>>}
 static BACKEND:OnceLock<Mutex<Option<Backend>>>=OnceLock::new();
 
 impl Backend {
@@ -24,11 +27,11 @@ impl Backend {
         if !root.is_absolute(){return Err("資料目錄必須是絕對路徑".into());}
         fs::create_dir_all(&root).map_err(|e|e.to_string())?;
         let settings=Settings::load(&root)?;let store=store::Store::new(&root)?;
-        Ok(Self{root,settings:Arc::new(Mutex::new(settings)),store,live:Arc::new(Mutex::new(LiveState::default())),session:None,download_busy:Arc::new(Mutex::new(false))})
+        Ok(Self{root,settings:Arc::new(Mutex::new(settings)),store,live:Arc::new(Mutex::new(LiveState::default())),session:None,overlay:None,download_busy:Arc::new(Mutex::new(false))})
     }
     /// 依平台回報真實能力，尚未接入的音訊與懸浮功能不當成已完成。
     fn snapshot(&self)->Result<Value,String> {
-        Ok(json!({"apiVersion":1,"platform":std::env::consts::OS,"architecture":std::env::consts::ARCH,
+        Ok(json!({"apiVersion":1,"coreVersion":env!("CARGO_PKG_VERSION"),"build":option_env!("LIVECAPTION_BUILD").unwrap_or("development"),"platform":std::env::consts::OS,"architecture":std::env::consts::ARCH,
             "capabilities":{"systemAudio":cfg!(target_os="windows"),"microphone":false,"overlay":cfg!(target_os="windows"),"replayKit":false,"pictureInPicture":false,"cloud":false},
             "settings":*self.settings.lock().unwrap(),"live":*self.live.lock().unwrap(),"downloadBusy":*self.download_busy.lock().unwrap(),"dataDirectory":self.root,
             "paidRequests":false,"limitations":["前置語音篩選使用能量門檻","離線 Argos 採逐段翻譯，韓日文會經英文轉譯","iOS 原生音訊與 PiP 尚未完成","雲端 Provider 尚未移植至 Rust 版本"]}))
@@ -37,8 +40,12 @@ impl Backend {
     fn command(&mut self,request:&Value)->Result<Value,String> {
         match required(request,"op")? {
             "snapshot"=>self.snapshot(),
+            "overlayShow"=>{if !self.overlay.as_ref().is_some_and(|o|o.exists()){self.overlay=None;self.overlay=Some(native_overlay::Overlay::start(self.root.clone(),self.settings.clone(),self.live.clone())?);}Ok(json!(self.overlay.as_ref().unwrap().info()?))},
+            "overlayInfo"=>Ok(json!(self.overlay.as_ref().ok_or("字幕視窗尚未建立")?.info()?)),
+            "overlayHide"=>{if let Some(overlay)=self.overlay.as_ref(){overlay.hide();}Ok(json!({"hidden":true}))},
+            "overlayClose"=>{self.overlay=None;Ok(json!({"closed":true}))},
             "devices"=>Ok(json!(capture::devices()?)),
-            "configureOverlay"=>{overlay::configure(request["clickThrough"].as_bool().unwrap_or(false))?;Ok(json!({"configured":true}))},
+            "configureOverlay"=>{overlay::configure(request["clickThrough"].as_bool().unwrap_or(false),request["windowHandle"].as_u64())?;Ok(json!({"configured":true}))},
             "settings"=>{
                 let mut config=self.settings.lock().unwrap();let mut merged=serde_json::to_value(&*config).map_err(|e|e.to_string())?;
                 let changes=request["changes"].as_object().ok_or("需要 settings changes")?;
@@ -71,13 +78,14 @@ impl Backend {
             "setupSpeech"=>{
                 if self.session.as_ref().is_some_and(|s|s.running()){return Err("請先停止音訊擷取".into());}
                 let name=request["model"].as_str().unwrap_or("tiny").to_string();if !models::MODEL_NAMES.contains(&name.as_str()){return Err("不支援的辨識模型".into());}
+                let runtime=request["runtime"].as_str().unwrap_or("cpu").to_string();models::runtime_asset(&runtime)?;
                 {let mut busy=self.download_busy.lock().unwrap();if *busy{return Err("已有下載進行中".into());}*busy=true;}
                 let root=self.root.clone();let settings=self.settings.clone();let live=self.live.clone();let busy=self.download_busy.clone();
                 thread::spawn(move|| {
                     let result=(|| {
                         let manager=models::ModelManager::new(&root.join("models"))?;let progress=|message|{live.lock().unwrap().status=message;};
-                        let server=manager.runtime(&progress)?;let model=manager.speech_model(&name,&progress)?;
-                        let mut settings=settings.lock().unwrap();settings.local_server_path=server.to_string_lossy().into();settings.local_model_path=model.to_string_lossy().into();settings.save(&root)
+                        let server=manager.runtime_for(&runtime,&progress)?;let model=manager.speech_model(&name,&progress)?;
+                        let mut settings=settings.lock().unwrap();settings.speech_backend=runtime;settings.local_server_path=server.to_string_lossy().into();settings.local_model_path=model.to_string_lossy().into();settings.save(&root)
                     })();
                     live.lock().unwrap().status=match result{Ok(())=>"本機辨識引擎與模型已準備好".into(),Err(error)=>format!("模型安裝失敗：{error}")};*busy.lock().unwrap()=false;
                 });self.snapshot()

@@ -15,7 +15,8 @@ fn run()->Result<(),String>{
     if args.iter().any(|a|a=="--setup-local"){
         let mut settings=Settings::load(&root)?;let manager=ModelManager::new(&root.join("models"))?;
         let progress=|s|println!("{s}");
-        settings.local_server_path=manager.runtime(&progress)?.to_string_lossy().into();
+        let backend=value("--runtime").unwrap_or_else(||"cpu".into());
+        settings.local_server_path=manager.runtime_for(&backend,&progress)?.to_string_lossy().into();settings.speech_backend=backend;
         settings.local_model_path=manager.speech_model(&value("--model").unwrap_or_else(||"tiny".into()),&progress)?.to_string_lossy().into();
         settings.save(&root)?;println!("本機模型安裝完成");return Ok(());
     }

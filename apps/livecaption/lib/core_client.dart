@@ -10,43 +10,47 @@ typedef _CommandDart = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _FreeNative = Void Function(Pointer<Utf8>);
 typedef _FreeDart = void Function(Pointer<Utf8>);
 
-/// 可注入的核心邊界，正式程式一律使用 Rust；測試替身只存在測試目錄。
+/// 正式程式使用 Rust；測試替身只驗證 UI 契約，不代表真實模型或音訊。
 abstract interface class CoreTransport {
   Future<dynamic> request(Map<String, dynamic> command);
   Future<void> close();
 }
 
-/// 單一常駐 isolate 執行 FFI，不阻塞 Flutter UI，也不反覆載入動態組件。
+/// 常駐 isolate 執行 FFI；異常退出或逾時都會結束等待中的 Future。
 class CoreClient implements CoreTransport {
-  CoreClient({String? libraryPath, this.ownsSession = true}) : libraryPath = libraryPath ?? _defaultLibrary();
+  CoreClient({String? libraryPath, this.ownsSession = true, this.requestTimeout = const Duration(seconds: 20)})
+      : libraryPath = libraryPath ?? _defaultLibrary();
   final String libraryPath;
   final bool ownsSession;
+  final Duration requestTimeout;
   final Map<int, Completer<dynamic>> _pending = {};
   final Completer<SendPort> _ready = Completer<SendPort>();
-  ReceivePort? _receive;
+  final List<ReceivePort> _ports = [];
+  Future<void>? _starting;
+  Future<void>? _closing;
   Isolate? _worker;
+  Object? _failure;
   int _next = 0;
   bool _closed = false;
 
-  /// Windows 從應用程式旁載入 DLL，iOS 使用靜態連結符號。
   static String _defaultLibrary() {
     if (Platform.isIOS || Platform.isMacOS) return '';
     return Platform.environment['LIVE_CAPTION_CORE_DLL'] ??
         '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}livecaption_core.dll';
   }
 
-  /// 每次回應以序號配對，失敗不把未完成的請求當成成功。
+  /// 載入錯誤可能早於 await 到達，先註冊處理以避免未捕捉例外。
   Future<void> _start() async {
-    _receive = ReceivePort();
-    _receive!.listen((dynamic message) {
+    _ready.future.ignore();
+    final receive = ReceivePort(), errors = ReceivePort(), exits = ReceivePort();
+    _ports.addAll([receive, errors, exits]);
+    receive.listen((dynamic message) {
+      if (_closed) return;
       if (message is SendPort) {
-        _ready.complete(message);
+        if (!_ready.isCompleted) _ready.complete(message);
       } else if (message is List && message.length == 3) {
         final id = message[0] as int;
-        if (id == -1) {
-          if (!_ready.isCompleted) _ready.completeError(StateError(message[2].toString()));
-          return;
-        }
+        if (id == -1) { _fail(StateError(message[2].toString())); return; }
         final pending = _pending.remove(id);
         if (message[1] == true) {
           pending?.complete(message[2]);
@@ -55,35 +59,63 @@ class CoreClient implements CoreTransport {
         }
       }
     });
-    _worker = await Isolate.spawn(_coreWorker, (_receive!.sendPort, libraryPath));
+    errors.listen((_) => _fail(StateError('核心執行緒發生錯誤，請重新啟動程式並查看診斷紀錄')));
+    exits.listen((_) { if (!_closed) _fail(StateError('核心執行緒已結束，請重新啟動程式')); });
+    try {
+      _worker = await Isolate.spawn(_coreWorker, (receive.sendPort, libraryPath), onError: errors.sendPort, onExit: exits.sendPort, errorsAreFatal: true);
+    } catch (_) { _fail(StateError('無法建立核心執行緒')); }
+  }
+
+  /// 背景工作失敗不留下永遠等待的快照，介面仍可顯示錯誤。
+  void _fail(Object error) {
+    if (_closed || _failure != null) return;
+    _failure = error;
+    if (!_ready.isCompleted) _ready.completeError(error);
+    for (final pending in _pending.values) { if (!pending.isCompleted) pending.completeError(error); }
+    _pending.clear();
   }
 
   @override
   Future<dynamic> request(Map<String, dynamic> command) async {
     if (_closed) throw StateError('核心已關閉');
-    if (_receive == null) await _start();
-    final sender = await _ready.future;
+    if (_failure != null) throw _failure!;
+    await (_starting ??= _start());
+    final sender = await _ready.future.timeout(requestTimeout);
+    if (_closed) throw StateError('核心已關閉');
+    if (_failure != null) throw _failure!;
+    final encoded = jsonEncode(command);
     final id = ++_next;
     final result = Completer<dynamic>();
     _pending[id] = result;
-    sender.send([id, jsonEncode(command)]);
-    return result.future;
+    sender.send([id, encoded]);
+    try {
+      return await result.future.timeout(requestTimeout, onTimeout: () => throw StateError('核心回應逾時，請查看診斷紀錄'));
+    } finally { _pending.remove(id); }
   }
 
   @override
-  Future<void> close() async {
+  Future<void> close() => _closing ??= _close();
+
+  /// 關閉可重複呼叫；先停止工作階段，再釋放 isolate 與通訊埠。
+  Future<void> _close() async {
     if (_closed) return;
-    try { if (_ready.isCompleted && ownsSession) await request({'op': 'stop'}); } finally {
+    try {
+      if (_ready.isCompleted && _failure == null && ownsSession) await request({'op': 'stop'});
+    } catch (_) {
+      // 關閉失敗不再拋出未處理的非同步例外。
+    } finally {
       _closed = true;
       _worker?.kill(priority: Isolate.immediate);
-      _receive?.close();
-      for (final pending in _pending.values) { pending.completeError(StateError('核心已關閉')); }
+      for (final port in _ports) { port.close(); }
+      _ports.clear();
+      if (!_ready.isCompleted) { _ready.future.ignore(); _ready.completeError(StateError('核心已關閉')); }
+      for (final pending in _pending.values) { if (!pending.isCompleted) pending.completeError(StateError('核心已關閉')); }
       _pending.clear();
     }
   }
 }
 
-/// FFI 配置及釋放在同一 isolate 配對；輸入、輸出皆不留原生記憶體。
+/// 輸入、輸出在同一 isolate 成對配置及釋放。
 void _coreWorker((SendPort, String) initialization) {
   final (parent, path) = initialization;
   try {
@@ -108,7 +140,5 @@ void _coreWorker((SendPort, String) initialization) {
         if (output != null && output != nullptr) free(output);
       }
     });
-  } catch (error) {
-    parent.send([-1, false, 'Rust 核心無法載入：$error']);
-  }
+  } catch (_) { parent.send([-1, false, 'Rust 核心無法載入；請確認 DLL 與應用程式版本一致']); }
 }

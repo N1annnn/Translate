@@ -20,7 +20,7 @@
 
 已將 Flutter / Rust SDK 安裝於專案 `.tools`，並在取得使用者明確同意後安裝 Microsoft C++ 工具與 Windows SDK。工具鏈、模型與快取不納入 Git。iOS 建置、簽署及實機驗證仍需 macOS / Xcode，不能在目前 Windows 環境宣稱已完成。
 
-目前 Flutter 的視窗管理 API 適配尚未完成；Windows 建置、打包與新管線的完整實機驗證仍待執行。詳細狀態見 TESTING.md。
+Flutter 已接入新版主視窗 API。Windows 懸浮字幕由 Rust 原生 Win32／GDI 專用執行緒繪製，不建立第二個 Flutter engine，與主視窗分別管理生命週期。辨識與翻譯分開執行，過載時取最新工作，原文可先更新；翻譯以官方 Argos 模型與 tokenizer 直接執行 CTranslate2。Windows 建置、打包與完整實機狀態見 TESTING.md，不以文字翻譯測試代替音訊端到端測試。
 
 ## 依據
 

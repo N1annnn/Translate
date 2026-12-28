@@ -82,7 +82,7 @@ install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 # 主程式與字幕視窗載入相同 Rust DLL；必須先由 scripts/build.ps1 建置。
-set(LIVECAPTION_CORE "${CMAKE_CURRENT_SOURCE_DIR}/../../../target/release/livecaption_core.dll")
+set(LIVECAPTION_CORE "${CMAKE_CURRENT_SOURCE_DIR}/../../../target/$<IF:$<CONFIG:Debug>,debug,release>/livecaption_core.dll")
 install(FILES "${LIVECAPTION_CORE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 
 if(PLUGIN_BUNDLED_LIBRARIES)

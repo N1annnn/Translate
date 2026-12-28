@@ -49,6 +49,77 @@ fn timed_exports_require_one_session(){assert!(export(&[caption("a",1),caption("
 /// CSV 公式內容以文字形式匯出。
 #[test]
 fn csv_formula_guard(){assert_eq!(csv("=1+1"),"\"'=1+1\"");assert_eq!(csv("normal, text"),"\"normal, text\"");}
+
+/// 慢消費者恢復時讀取最新資料，並精確計算跳過數量。
+#[test]
+fn realtime_queue_prefers_latest_and_stays_bounded(){
+    use livecaption_core::queue::LatestQueue;use std::time::Duration;
+    let queue=LatestQueue::new(2);for i in 0..100{queue.push(i);}
+    assert_eq!(queue.stats(),(2,98));assert_eq!(queue.latest(Duration::ZERO),Some(99));assert_eq!(queue.stats(),(0,99));
+    assert_eq!(queue.latest(Duration::from_millis(1)),None);queue.close();queue.push(101);assert_eq!(queue.latest(Duration::ZERO),None);
+}
+/// 停止會喚醒等待者，不必等到原本的長逾時。
+#[test]
+fn closing_queue_releases_waiter(){
+    use livecaption_core::queue::LatestQueue;use std::{sync::Arc,time::{Duration,Instant}};
+    let queue=Arc::new(LatestQueue::<u8>::new(1));let worker=queue.clone();let clock=Instant::now();
+    let handle=std::thread::spawn(move||worker.latest(Duration::from_secs(30)));
+    queue.close();assert_eq!(handle.join().unwrap(),None);assert!(clock.elapsed()<Duration::from_secs(2));
+}
+/// 原文先出現；舊譯文完成不能消除較新的待翻譯原文。
+#[test]
+fn preview_and_translation_update_independently(){
+    let mut state=livecaption_core::engine::LiveState::default();let mut first=caption("live",1);first.translation.clear();
+    state.begin_caption(first);assert!(state.captions.is_empty());assert_eq!(state.preview.as_ref().unwrap().sequence,1);
+    let mut second=caption("live",2);second.translation.clear();state.begin_caption(second);
+    state.complete_caption(caption("live",1));assert_eq!(state.preview.as_ref().unwrap().sequence,2);
+    state.complete_caption(caption("live",2));assert!(state.preview.is_none());assert_eq!(state.captions.len(),2);
+}
+
+/// 懸浮字幕選擇用於真正的原生視窗更新迴圈。
+#[test]
+fn overlay_keeps_latest_completed_translation_visible(){
+    let mut state=livecaption_core::engine::LiveState::default();let mut preview=caption("live",1);preview.translation.clear();state.begin_caption(preview);
+    assert_eq!(livecaption_core::native_overlay::subtitle_caption(&state).unwrap().sequence,1);
+    state.complete_caption(caption("live",1));let mut next=caption("live",2);next.translation.clear();state.begin_caption(next);
+    assert_eq!(livecaption_core::native_overlay::subtitle_caption(&state).unwrap().translation,"你好，Lily");
+}
+/// 拒絕會使計時器或數值排序 panic 的非有限設定。
+#[test]
+fn nonfinite_settings_are_rejected(){
+    let mut settings=Settings::default();settings.translation_timeout_seconds=f64::NAN;assert!(settings.validate().is_err());
+    let mut settings=Settings::default();settings.segment_seconds=f64::INFINITY;assert!(settings.validate().is_err());
+    assert!((1..=4).contains(&Settings::default().inference_threads()));
+}
+
+/// 舊設定可讀取新的預設；明確選擇的 GPU 裝置可保存並重新載入。
+#[test]
+fn local_device_settings_migrate_and_roundtrip(){
+    let root=directory("device-migration");std::fs::write(root.join("settings.json"),br#"{"translationProvider":"local"}"#).unwrap();
+    let mut settings=Settings::load(&root).unwrap();assert_eq!(settings.translation_device,"auto");assert_eq!(settings.speech_backend,"cpu");
+    settings.translation_device="cuda".into();settings.speech_backend="cuda".into();settings.save(&root).unwrap();
+    let loaded=Settings::load(&root).unwrap();assert_eq!(loaded.translation_device,"cuda");assert_eq!(loaded.speech_backend,"cuda");
+    settings.translation_device="other".into();assert!(settings.validate().is_err());
+}
+
+/// 缺少模型的真實背景初始化失敗後，核心仍可回應且沒有開始擷取。
+#[cfg(target_os="windows")]
+#[test]
+fn model_start_failure_keeps_core_responsive(){
+    let root=directory("start-failure");let call=|request:serde_json::Value|serde_json::from_str::<serde_json::Value>(&dispatch(&request.to_string())).unwrap();
+    assert_eq!(call(serde_json::json!({"op":"init","root":root}))["ok"],true);
+    assert_eq!(call(serde_json::json!({"op":"settings","changes":{"localServerPath":"missing-server.exe","localModelPath":"missing-model.bin"}}))["ok"],true);
+    assert_eq!(call(serde_json::json!({"op":"start"}))["ok"],true);
+    let clock=std::time::Instant::now();
+    loop {
+        let snapshot=call(serde_json::json!({"op":"snapshot"}));assert_eq!(snapshot["ok"],true);
+        if snapshot["data"]["live"]["running"]==false {assert!(snapshot["data"]["live"]["error"].is_string());break;}
+        assert!(clock.elapsed()<std::time::Duration::from_secs(3));std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(call(serde_json::json!({"op":"stop"}))["ok"],true);
+    assert_eq!(call(serde_json::json!({"op":"setupSpeech","model":"tiny","runtime":"../unsupported"}))["ok"],false);
+    assert_eq!(call(serde_json::json!({"op":"snapshot"}))["data"]["downloadBusy"],false);
+}
 /// 實際 C ABI 配置、UTF-8 解碼與釋放配對，不使用 Dart 測試替身。
 #[test]
 fn ffi_unicode_and_error_contract(){let root=directory("ffi");let init=serde_json::json!({"op":"init","root":root}).to_string();let response:serde_json::Value=serde_json::from_str(&dispatch(&init)).unwrap();assert_eq!(response["ok"],true);for _ in 0..100{let input=CString::new("{\"op\":\"snapshot\"}").unwrap();unsafe{let pointer=lc_command(input.as_ptr());let result:serde_json::Value=serde_json::from_str(CStr::from_ptr(pointer).to_str().unwrap()).unwrap();assert_eq!(result["ok"],true);assert_eq!(result["data"]["paidRequests"],false);lc_string_free(pointer);}}assert!(dispatch("broken").contains("\"ok\":false"));assert!(dispatch("{\"op\":\"not-real\"}").contains("\"ok\":false"));}

@@ -6,6 +6,7 @@ import 'package:window_manager/window_manager.dart';
 import 'app_controller.dart';
 import 'pages.dart';
 import 'subtitle_window.dart';
+import 'desktop_window.dart';
 
 /// 共用品牌、主題及資料；依視窗寬度調整桌面、平板與手機導覽。
 class LiveCaptionApp extends StatelessWidget {
@@ -33,15 +34,24 @@ class LiveCaptionShell extends StatefulWidget {
   State<LiveCaptionShell> createState() => _LiveCaptionShellState();
 }
 
-class _LiveCaptionShellState extends State<LiveCaptionShell> with WindowListener, WidgetsBindingObserver {
+class _LiveCaptionShellState extends State<LiveCaptionShell> with WidgetsBindingObserver {
   final subtitles = SubtitleHost();
   int selected = 0;
   bool _closing = false, _smokeStarted = false;
+  ListenerId? _windowListener;
   static const labels = ['即時翻譯', '音訊來源', 'AI 模型', '字幕外觀', '專有名詞', '歷史紀錄', '效能監控', '使用量統計', '裝置連線', '系統設定', '關於程式'];
   static const icons = [Icons.closed_caption_outlined, Icons.graphic_eq, Icons.memory, Icons.format_size, Icons.translate, Icons.history, Icons.speed, Icons.receipt_long, Icons.devices, Icons.settings, Icons.info_outline];
 
   @override
-  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); if (Platform.isWindows) windowManager.addListener(this); widget.controller.addListener(_updated); }
+  void initState() {
+    super.initState(); WidgetsBinding.instance.addObserver(this);
+    if (Platform.isWindows) {
+      _windowListener = DesktopWindow.current?.addListener((event) {
+        if (event is WindowCloseRequestedEvent && !_closing) { event.request.cancel(); unawaited(_close()); }
+      });
+    }
+    widget.controller.addListener(_updated);
+  }
 
   /// 診斷參數才逐頁渲染並退出，正式模式不自動操作或錄音。
   void _updated() {
@@ -53,20 +63,39 @@ class _LiveCaptionShellState extends State<LiveCaptionShell> with WindowListener
     final previous = FlutterError.onError;
     FlutterError.onError = (details) { errors.add(details.exceptionAsString()); previous?.call(details); };
     for (var index = 0; index < labels.length; index++) {
-      if (!mounted) break;
+      if (!mounted) { break; }
       setState(() => selected = index);
       await Future<void>.delayed(const Duration(milliseconds: 350));
       visited.add(labels[index]);
     }
     FlutterError.onError = previous;
+    Map<String, dynamic>? overlay;
+    Map<String, dynamic>? mainWindow;
+    var overlaySafe = !Platform.isWindows;
+    if (Platform.isWindows) {
+      try {
+        await subtitles.show();
+        overlay = await subtitles.probe();
+        final mainHandle = DesktopWindow.current!.nativeObject.address;
+        final visibleBefore = DesktopWindow.current!.isVisible;
+        final separate = overlay['handle'] != mainHandle && mainHandle == DesktopWindow.handle;
+        await subtitles.hideForProbe();
+        await Future<void>.delayed(const Duration(seconds: 12));
+        final visibleAfter = DesktopWindow.current!.isVisible;
+        mainWindow = {'handle': mainHandle, 'visibleBeforeHide': visibleBefore, 'visibleAfterHide': visibleAfter};
+        overlaySafe = separate && visibleBefore == visibleAfter;
+      } catch (error) { errors.add('字幕視窗綁定測試失敗：${error.runtimeType}'); }
+    }
     final root = widget.controller.state['dataDirectory'] as String;
     await File('$root${Platform.pathSeparator}flutter-ui-smoke.json').writeAsString(jsonEncode({
-      'passed': errors.isEmpty && visited.length == labels.length,
+      'passed': errors.isEmpty && visited.length == labels.length && overlaySafe,
       'pages': visited, 'errors': errors, 'nativeCoreLoaded': widget.controller.ready,
       'recording': widget.controller.running, 'paidRequests': false,
+      'overlay': overlay, 'mainWindowSurvivedOverlayHide': overlaySafe,
+      'mainWindow': mainWindow,
     }));
     await widget.controller.stop();
-    if (Platform.isWindows) await windowManager.destroy();
+    await _close();
   }
 
   /// 手機進入背景時停止未核准的背景擷取，桌面失去焦點不會中斷字幕。
@@ -74,18 +103,19 @@ class _LiveCaptionShellState extends State<LiveCaptionShell> with WindowListener
   void didChangeAppLifecycleState(AppLifecycleState state) { if (Platform.isIOS && state == AppLifecycleState.paused) unawaited(widget.controller.stop()); }
 
   /// 主視窗離開前先停止來源及模型，避免隱藏後繼續錄音。
-  @override
-  void onWindowClose() async {
+  Future<void> _close() async {
     if (_closing) return; _closing = true;
     await widget.controller.stop(); await subtitles.close();
-    await windowManager.destroy();
+    DesktopWindow.current?.close();
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    if (!controller.ready) return Scaffold(body: Center(child: Padding(padding: const EdgeInsets.all(32), child:
-      controller.error.isEmpty ? const CircularProgressIndicator() : SelectableText('${controller.error}\n\n請先執行 scripts/build.ps1 建置 Rust 核心。'))));
+    if (!controller.ready) {
+      return Scaffold(body: Center(child: Padding(padding: const EdgeInsets.all(32), child:
+        controller.error.isEmpty ? const CircularProgressIndicator() : SelectableText('${controller.error}\n\n請先執行 scripts/build.ps1 建置 Rust 核心。'))));
+    }
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= 900;
       final phonePages = [0, 8, 5, 9];
@@ -122,5 +152,5 @@ class _LiveCaptionShellState extends State<LiveCaptionShell> with WindowListener
   }
 
   @override
-  void dispose() { widget.controller.removeListener(_updated); WidgetsBinding.instance.removeObserver(this); if (Platform.isWindows) windowManager.removeListener(this); super.dispose(); }
+  void dispose() { widget.controller.removeListener(_updated); WidgetsBinding.instance.removeObserver(this); if (_windowListener != null) DesktopWindow.current?.removeListener(_windowListener!); super.dispose(); }
 }

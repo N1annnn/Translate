@@ -2,6 +2,7 @@ param(
     [string]$DataDirectory = '',
     [string]$Python = '',
     [ValidateSet('tiny','base','small','medium','large-v3')][string]$SpeechModel = 'tiny',
+    [ValidateSet('cpu','cuda')][string]$SpeechRuntime = 'cpu',
     [switch]$SkipSpeech
 )
 # 安裝範圍只在專案及指定資料夾，不使用 API Key、不呼叫付費服務。
@@ -33,7 +34,7 @@ $settings['speechProvider'] = 'local'
 $settings | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath ($settingsPath + '.tmp') -Encoding utf8
 Move-Item -LiteralPath ($settingsPath + '.tmp') -Destination $settingsPath -Force
 if (-not $SkipSpeech) {
-    & cargo run --manifest-path (Join-Path $ProjectRoot 'Cargo.toml') -p livecaption_core --bin livecaption_cli -- --setup-local --data-dir $DataDirectory --model $SpeechModel
+    & cargo run --manifest-path (Join-Path $ProjectRoot 'Cargo.toml') -p livecaption_core --bin livecaption_cli -- --setup-local --data-dir $DataDirectory --model $SpeechModel --runtime $SpeechRuntime
     if ($LASTEXITCODE -ne 0) { throw 'Rust 本機辨識引擎安裝失敗' }
 }
 Write-Output ('免費本機模式安裝完成。資料位置：' + $DataDirectory)

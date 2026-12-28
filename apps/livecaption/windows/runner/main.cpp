@@ -18,6 +18,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
+  // 主介面採穩定渲染設定；字幕使用 Rust 原生視窗，模型 CUDA 推論另行設定。
+  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
+  // UI 與平台訊息處理分開，減少原生視窗操作的重入。
+  project.set_ui_thread_policy(flutter::UIThreadPolicy::RunOnSeparateThread);
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();

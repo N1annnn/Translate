@@ -1,8 +1,9 @@
-param([string]$DataDirectory = '')
-# 開發版一鍵建置與啟動；不自動開始音訊擷取或下載模型。
+param([string]$DataDirectory = '', [switch]$NoBuild)
+# 主要 Flutter / Rust 入口；不自動開始音訊擷取或下載模型。
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 if (-not $DataDirectory) { $DataDirectory = Join-Path $ProjectRoot 'runtime-data' }
-& dotnet build (Join-Path $ProjectRoot 'apps\windows\LiveCaption.Windows.csproj') --nologo --disable-build-servers -m:1 -v:minimal
-if ($LASTEXITCODE -ne 0) { throw '建置失敗' }
-& (Join-Path $ProjectRoot 'apps\windows\bin\Debug\net10.0-windows\LiveCaptionAI.exe') --data-dir $DataDirectory
+if (-not $NoBuild) { & (Join-Path $PSScriptRoot 'build.ps1') -Configuration Release }
+$application = Join-Path $ProjectRoot 'apps\livecaption\build\windows\x64\runner\Release\livecaption.exe'
+if (-not (Test-Path -LiteralPath $application)) { throw '尚無 Flutter Windows 建置，請執行 scripts/build.ps1' }
+& $application --data-dir $DataDirectory

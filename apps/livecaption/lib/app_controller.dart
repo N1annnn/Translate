@@ -21,19 +21,29 @@ class AppController extends ChangeNotifier {
   bool get running => live['running'] == true;
   bool get downloading => state['downloadBusy'] == true;
   List<Map<String, dynamic>> get captions => (live['captions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  /// 待翻譯原文立即顯示，完成譯文後替換；完成事件只發布真正的譯文。
+  List<Map<String, dynamic>> get displayCaptions {
+    final result = captions;
+    final preview = live['preview'];
+    if (preview is Map && !result.any((c) => c['sessionId'] == preview['sessionId'] && c['sequence'] == preview['sequence'])) result.add(Map<String, dynamic>.from(preview));
+    return result;
+  }
 
   /// 初始化只開資料庫，不自動啟動錄音、下載或區域網路。
   Future<void> initialize(String root) async {
     try {
-      _accept(await core.request({'op': 'init', 'root': root}));
+      final data = await core.request({'op': 'init', 'root': root});
+      if (_disposed) return;
+      _accept(data);
       ready = true;
       _timer = Timer.periodic(const Duration(milliseconds: 350), (_) => refresh());
     } catch (exception) { error = exception.toString(); }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   /// 更新狀態並只廣播新的字幕，重新整理不造成字幕重送。
   void _accept(dynamic data) {
+    if (_disposed) return;
     state = Map<String, dynamic>.from(data as Map);
     for (final caption in captions) {
       final session = caption['sessionId'] as String;
@@ -86,5 +96,5 @@ class AppController extends ChangeNotifier {
   void reportError(String message) { error = message; if (!_disposed) notifyListeners(); }
 
   @override
-  void dispose() { _disposed = true; _timer?.cancel(); unawaited(core.close()); super.dispose(); }
+  void dispose() { _disposed = true; _timer?.cancel(); unawaited(core.close().catchError((Object _) {})); super.dispose(); }
 }
