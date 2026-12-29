@@ -9,6 +9,7 @@ pub struct Settings {
     pub audio_device_id: String,
     pub source_language: String,
     pub translation_provider: String,
+    pub auto_hardware: bool,
     pub translation_device: String,
     pub speech_backend: String,
     pub local_server_path: String,
@@ -48,7 +49,7 @@ impl Default for Settings {
     /// 預設採免費本機模式，啟動時不擷取音訊、不開啟雲端。
     fn default() -> Self {
         Self { schema_version: 1, audio_device_id: "default".into(), source_language: "auto".into(),
-            translation_provider: "local".into(), translation_device: "auto".into(), speech_backend: "cpu".into(), local_server_path: String::new(), local_model_path: String::new(),
+            translation_provider: "local".into(), auto_hardware: true, translation_device: "auto".into(), speech_backend: "cpu".into(), local_server_path: String::new(), local_model_path: String::new(),
             offline_python_path: String::new(), offline_bridge_path: String::new(), offline_models_path: String::new(),
             save_history: false, light_theme: false, segment_seconds: 1.5, silence_seconds: 0.35, overlap_seconds: 0.2,
             voice_threshold: 0.009, queue_limit: 2, speech_timeout_seconds: 15.0, translation_timeout_seconds: 15.0, cpu_threads: 0, context_characters: 2000, subtitle_seconds: 7.0,

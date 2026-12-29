@@ -2,7 +2,7 @@ param(
     [string]$DataDirectory = '',
     [string]$Python = '',
     [ValidateSet('tiny','base','small','medium','large-v3')][string]$SpeechModel = 'tiny',
-    [ValidateSet('cpu','cuda')][string]$SpeechRuntime = 'cpu',
+    [ValidateSet('auto','cpu','cuda')][string]$SpeechRuntime = 'auto',
     [switch]$SkipSpeech
 )
 # 安裝範圍只在專案及指定資料夾，不使用 API Key、不呼叫付費服務。

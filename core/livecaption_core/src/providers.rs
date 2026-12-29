@@ -24,11 +24,17 @@ impl Processes {
 
 /// 常駐本機 whisper.cpp；音訊只送到 127.0.0.1。
 pub struct Whisper { client:Client, endpoint:String, child:Arc<Mutex<Child>>, diagnostics:Diagnostics }
+
+/// 啟動未成功也要清掉本次子行程，讓自動 CPU 備援不留下失敗的 CUDA 引擎。
+struct PendingSpeech {child:Arc<Mutex<Child>>,ready:bool}
+impl Drop for PendingSpeech {
+    fn drop(&mut self){if !self.ready {if let Ok(mut child)=self.child.lock(){let _=child.kill();let _=child.wait();}}}
+}
 impl Whisper {
     /// 驗證實際檔案並載入一次模型，CPU 版本不需要 NVIDIA 或 NPU。
     pub fn start(settings:&Settings,root:&Path,processes:&Processes)->Result<Self,String> {
         let server=Settings::resolve(root,&settings.local_server_path); let model=Settings::resolve(root,&settings.local_model_path);
-        if settings.local_server_path.is_empty() || !server.is_file() {return Err("請先安裝本機 CPU 辨識引擎".into());}
+        if settings.local_server_path.is_empty() || !server.is_file() {return Err("請先安裝選用的本機辨識引擎".into());}
         if settings.local_model_path.is_empty() || !model.is_file() {return Err("請先下載本機辨識模型".into());}
         let probe=TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?; let port=probe.local_addr().map_err(|e| e.to_string())?.port(); drop(probe);
         let mut command=Command::new(&server);
@@ -37,6 +43,7 @@ impl Whisper {
             .current_dir(server.parent().ok_or("引擎位置無效")?).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         hide(&mut command);
         let child=processes.add(command.spawn().map_err(|e|format!("本機引擎無法啟動：{e}"))?);
+        let mut pending=PendingSpeech{child:child.clone(),ready:false};
         let diagnostics=Diagnostics::new(root);
         diagnostics.event("speech","process_started",None,None);
         for _ in 0..600 {
@@ -47,7 +54,8 @@ impl Whisper {
             }
             if TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse().unwrap(),Duration::from_millis(100)).is_ok() {
                 diagnostics.event("speech","ready",None,None);
-                return Ok(Self{client:Client::builder().no_proxy().connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs_f64(settings.speech_timeout_seconds)).build().map_err(|e|e.to_string())?,endpoint:format!("http://127.0.0.1:{port}/inference"),child,diagnostics});
+                let client=Client::builder().no_proxy().connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs_f64(settings.speech_timeout_seconds)).build().map_err(|e|e.to_string())?;
+                pending.ready=true;return Ok(Self{client,endpoint:format!("http://127.0.0.1:{port}/inference"),child,diagnostics});
             }
             thread::sleep(Duration::from_millis(100));
         }

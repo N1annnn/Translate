@@ -35,7 +35,9 @@ Microsoft C++ 工具會安裝到 Windows 系統，需另外取得使用者同意
 cargo test -p livecaption_core -- --test-threads=1
 ```
 
-Rust CLI 原始碼位於 `core/livecaption_core/src/bin/livecaption_cli.rs`，提供 `--setup-local`、`--speech-smoke`、`--capture-smoke` 與 JSON stdin 介面。這些診斷需明確操作，不會在程式啟動時自動擷取音訊。
+Rust CLI 原始碼位於 `core/livecaption_core/src/bin/livecaption_cli.rs`，提供 `--setup-local`、`--hardware-report`、`--speech-smoke`、`--capture-smoke` 與 JSON stdin 介面。這些診斷需明確操作，不會在程式啟動時自動擷取音訊。
+
+0.1.2 的自動辨識安裝預設為 `--runtime auto`（setup-offline.ps1 預設 `-SpeechRuntime auto`），依硬體選 CPU／tiny 或 CUDA／base，後者一併準備 CPU 備援。指定 `--runtime cpu --model base` 等選項則採手動模式。自動模式忽略手動模型選項，規則見 [HARDWARE-AUTO.md](HARDWARE-AUTO.md)。
 
 ## 免費離線翻譯
 

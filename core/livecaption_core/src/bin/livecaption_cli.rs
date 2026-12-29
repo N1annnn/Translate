@@ -1,4 +1,4 @@
-use livecaption_core::{config::Settings,models::ModelManager,providers,dispatch};
+use livecaption_core::{config::Settings,hardware::{self,HardwareInfo},models::ModelManager,providers,dispatch};
 use serde_json::json;
 use std::{fs,io::{self,BufRead},path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering}},thread,time::Duration};
 
@@ -12,12 +12,23 @@ fn run()->Result<(),String>{
     let root=PathBuf::from(value("--data-dir").unwrap_or_else(||"runtime-data".into()));
     let root=if root.is_absolute(){root}else{std::env::current_dir().map_err(|e|e.to_string())?.join(root)};
     fs::create_dir_all(&root).map_err(|e|e.to_string())?;
+    if args.iter().any(|a|a=="--hardware-report"){
+        let hardware=HardwareInfo::detect();let mut settings=Settings::load(&root)?;
+        let plan=hardware::apply_automatic(&mut settings,&root,&hardware);
+        let report=json!({"hardware":hardware,"hardwarePlan":plan,"autoHardware":settings.auto_hardware,"audioCaptured":false,"downloads":false,"inferenceMeasured":false});
+        fs::write(root.join("hardware-report.json"),serde_json::to_vec_pretty(&report).unwrap()).map_err(|e|e.to_string())?;
+        println!("{report}");return Ok(());
+    }
     if args.iter().any(|a|a=="--setup-local"){
         let mut settings=Settings::load(&root)?;let manager=ModelManager::new(&root.join("models"))?;
         let progress=|s|println!("{s}");
-        let backend=value("--runtime").unwrap_or_else(||"cpu".into());
-        settings.local_server_path=manager.runtime_for(&backend,&progress)?.to_string_lossy().into();settings.speech_backend=backend;
-        settings.local_model_path=manager.speech_model(&value("--model").unwrap_or_else(||"tiny".into()),&progress)?.to_string_lossy().into();
+        let requested=value("--runtime").unwrap_or_else(||"auto".into());let automatic=requested=="auto";
+        let hardware=HardwareInfo::detect();let profile=hardware.recommended();
+        let backend=if automatic{profile.backend}else{requested};
+        let name=if automatic{profile.model}else{value("--model").unwrap_or_else(||"tiny".into())};
+        let (server,model)=manager.prepare_speech(&backend,&name,automatic,&progress)?;
+        settings.auto_hardware=automatic;settings.local_server_path=server.to_string_lossy().into();settings.speech_backend=backend;
+        settings.local_model_path=model.to_string_lossy().into();hardware::apply_automatic(&mut settings,&root,&hardware);
         settings.save(&root)?;println!("本機模型安裝完成");return Ok(());
     }
     if args.iter().any(|a|a=="--speech-smoke"){

@@ -90,6 +90,7 @@ class _LiveCaptionShellState extends State<LiveCaptionShell> with WidgetsBinding
     await File('$root${Platform.pathSeparator}flutter-ui-smoke.json').writeAsString(jsonEncode({
       'passed': errors.isEmpty && visited.length == labels.length && overlaySafe,
       'pages': visited, 'errors': errors, 'nativeCoreLoaded': widget.controller.ready,
+      'hardware': widget.controller.hardware, 'hardwarePlan': widget.controller.hardwarePlan,
       'recording': widget.controller.running, 'paidRequests': false,
       'overlay': overlay, 'mainWindowSurvivedOverlayHide': overlaySafe,
       'mainWindow': mainWindow,

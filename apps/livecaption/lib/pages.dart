@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 import 'app_controller.dart';
+import 'hardware_panel.dart';
 import 'subtitle_window.dart';
 
 /// 各功能頁只提供已接入的動作，未完成的能力使用說明文字。
@@ -27,6 +28,8 @@ class _FeaturePageState extends State<FeaturePage> {
   Map<String, dynamic>? editing;
   AppController get c => widget.controller;
   Map<String, dynamic> get s => c.settings;
+  bool get automaticHardware => s['autoHardware'] == true;
+  static const managedSettings = {'speechBackend', 'translationDevice', 'localServerPath', 'localModelPath', 'cpuThreads', 'segmentSeconds', 'silenceSeconds', 'overlapSeconds', 'queueLimit'};
 
   @override
   void initState() { super.initState(); runtime = s['speechBackend'] as String? ?? 'cpu'; if (widget.index == 1) _loadDevices(); if (widget.index == 4 || widget.index == 5) _loadRows(); }
@@ -41,6 +44,7 @@ class _FeaturePageState extends State<FeaturePage> {
   /// 一般說明、設定與操作使用一致間距，保留清楚資訊層級。
   Widget note(String text) => Padding(padding: const EdgeInsets.only(bottom: 16), child: Text(text, style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.6)));
   Widget field(String label, String key, {bool numeric = false}) => Padding(padding: const EdgeInsets.only(bottom: 14), child: TextFormField(
+    enabled: !managedSettings.contains(key) || (!automaticHardware && !c.running && !c.downloading),
     key: ValueKey('$key:${s[key]}'), initialValue: s[key]?.toString() ?? '', decoration: InputDecoration(labelText: label, helperText: '按 Enter 保存'),
     keyboardType: numeric ? TextInputType.number : TextInputType.text,
     onFieldSubmitted: (value) { final number = num.tryParse(value); if (!numeric || number != null) c.save({key: numeric ? number : value}); }));
@@ -52,7 +56,7 @@ class _FeaturePageState extends State<FeaturePage> {
   });
   Widget choice(String label, String key, Map<String, String> values) => Padding(padding: const EdgeInsets.only(bottom: 16), child: DropdownButtonFormField<String>(
     key: ValueKey('$key:${s[key]}'), initialValue: values.containsKey(s[key]) ? s[key] as String : values.keys.first,
-    decoration: InputDecoration(labelText: label), items: values.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(), onChanged: (value) { if (value != null) c.save({key: value}); }));
+    decoration: InputDecoration(labelText: label), items: values.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(), onChanged: managedSettings.contains(key) && (automaticHardware || c.running || c.downloading) ? null : (value) { if (value != null) c.save({key: value}); }));
   Widget section(String title) => Padding(padding: const EdgeInsets.only(top: 14, bottom: 16), child: Text(title, style: Theme.of(context).textTheme.titleLarge));
 
   @override
@@ -97,16 +101,20 @@ class _FeaturePageState extends State<FeaturePage> {
 
   List<Widget> _models() => [
     note('免費本機模式不需要 API Key。模型第一次需要下載，準備完成後可離線辨識與翻譯。'),
+    HardwarePanel(controller: c),
     choice('來源語言', 'sourceLanguage', {'auto': '自動辨識', 'ko': '韓文', 'ja': '日文', 'en': '英文', 'zh': '中文'}),
     choice('翻譯引擎', 'translationProvider', {'local': 'Argos＋OpenCC（免費本機）', 'source': '僅辨識原文（不翻譯）'}),
     section('本機語音辨識'),
+    if (automaticHardware) note('安裝硬體建議：${c.hardwarePlan['recommended']?['backend'] ?? 'cpu'}／${c.hardwarePlan['recommended']?['model'] ?? 'tiny'}。CUDA 安裝會一併準備 CPU／tiny 備援；只在按下安裝後下載。'),
+    if (!automaticHardware) ...[
     DropdownButtonFormField<String>(initialValue: runtime, decoration: const InputDecoration(labelText: '要安裝的辨識引擎'),
       items: const [DropdownMenuItem(value: 'cpu', child: Text('CPU（通用）')), DropdownMenuItem(value: 'cuda', child: Text('NVIDIA CUDA 12.4（引擎約 640 MB）'))],
       onChanged: c.running || c.downloading ? null : (value) { if (value != null) setState(() => runtime = value); }),
     const SizedBox(height: 12),
     DropdownButtonFormField<String>(initialValue: model, decoration: const InputDecoration(labelText: '下載多語言模型'),
-      items: ['tiny', 'base', 'small', 'medium', 'large-v3'].map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(), onChanged: (value) { if (value != null) setState(() => model = value); }),
-    const SizedBox(height: 12), Align(alignment: Alignment.centerLeft, child: FilledButton.icon(onPressed: c.downloading || c.running ? null : () => c.invoke({'op': 'setupSpeech', 'model': model, 'runtime': runtime}, snapshot: true), icon: const Icon(Icons.download), label: Text(c.downloading ? '下載及驗證中…' : '安裝選定引擎並下載模型'))),
+      items: ['tiny', 'base', 'small', 'medium', 'large-v3'].map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(), onChanged: c.running || c.downloading ? null : (value) { if (value != null) setState(() => model = value); }),
+    ],
+    const SizedBox(height: 12), Align(alignment: Alignment.centerLeft, child: FilledButton.icon(onPressed: c.downloading || c.running ? null : () => c.invoke({'op': 'setupSpeech', 'model': model, 'runtime': automaticHardware ? 'auto' : runtime}, snapshot: true), icon: const Icon(Icons.download), label: Text(c.downloading ? '下載及驗證中…' : automaticHardware ? '安裝自動建議與 CPU 備援' : '安裝選定引擎並下載模型'))),
     const SizedBox(height: 18), note('來源為 whisper.cpp 官方發布與 Hugging Face，啟用前核對 SHA-256。CPU 可先試 tiny／base。NVIDIA 顯卡可選 CUDA 引擎，需相容驅動；是否成功加速須於該機驗證。'),
     field('whisper-server.exe 路徑', 'localServerPath'), field('辨識模型路徑', 'localModelPath'),
     section('免費離線翻譯'),
@@ -175,7 +183,8 @@ class _FeaturePageState extends State<FeaturePage> {
   ];
 
   List<Widget> _performance() => [
-    Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(onPressed: c.running ? null : () => c.save({'segmentSeconds': 1.5, 'silenceSeconds': .35, 'queueLimit': 2, 'cpuThreads': 0}), icon: const Icon(Icons.speed), label: const Text('套用低延遲設定'))),
+    HardwarePanel(controller: c),
+    if (!automaticHardware) Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(onPressed: c.running || c.downloading ? null : () => c.save({'autoHardware': false, 'segmentSeconds': 1.5, 'silenceSeconds': .35, 'overlapSeconds': .2, 'queueLimit': 2, 'cpuThreads': 0}), icon: const Icon(Icons.speed), label: const Text('套用手動 CPU 低延遲設定'))),
     note('原文先更新，譯文完成後補上。過載時略過舊片段以跟上現場；略過數：${c.live['overloads'] ?? 0}。實際速度取決於 CPU、語言及模型大小。'),
     note('等待佇列：${c.live['queued']} 段　過載略過：${c.live['overloads']} 段'),
     note(c.captions.isEmpty ? '尚無可測量的字幕延遲。' : '平均字幕處理延遲：${(c.live['averageMs'] as num).toStringAsFixed(0)} ms\nP95：${(c.live['p95Ms'] as num).toStringAsFixed(0)} ms'),
@@ -190,8 +199,8 @@ class _FeaturePageState extends State<FeaturePage> {
     section('進階功能'), for (final index in [1, 2, 3, 4, 6, 7, 10]) ListTile(contentPadding: EdgeInsets.zero, title: Text(['', '音訊來源', 'AI 模型', '字幕外觀', '專有名詞', '', '效能監控', '使用量統計', '', '', '關於程式'][index]), trailing: const Icon(Icons.chevron_right), onTap: () => widget.onNavigate(index)),
     section('本機資料位置'), SelectableText(c.state['dataDirectory'].toString()), TextButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: c.state['dataDirectory'].toString())), icon: const Icon(Icons.copy), label: const Text('複製資料路徑')),
   ];
-  List<Widget> _about() => [section('LiveCaption AI 0.1.1 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
-    note('版本識別：Flutter／Rust · 低延遲與穩定性修正版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
+  List<Widget> _about() => [section('LiveCaption AI 0.1.2 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
+    note('版本識別：Flutter／Rust · 硬體自動設定版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
     note('依原 TXT 的跨平台方向開發，目前仍有未完成的驗收項目，並非已通過全部測試的商品發布版。'),
     for (final limitation in c.state['limitations'] as List? ?? []) note('• $limitation'),
     note('隱私：不自動錄音、不自動開啟雲端，也不保存原始音訊。模型下載會連線到官方來源，擷取與模型工作可明確停止。'),

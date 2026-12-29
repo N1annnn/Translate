@@ -41,6 +41,16 @@ impl ModelManager {
     pub fn runtime(&self, progress: &dyn Fn(String)) -> Result<PathBuf, String> {
         self.runtime_for("cpu",progress)
     }
+    /// 自動 CUDA 安裝一併準備 CPU／tiny 備援；只能由明確安裝命令呼叫。
+    pub fn prepare_speech(&self,backend:&str,model:&str,automatic:bool,progress:&dyn Fn(String))->Result<(PathBuf,PathBuf),String>{
+        runtime_asset(backend)?;
+        if !MODEL_NAMES.contains(&model){return Err("不支援的辨識模型".into());}
+        if automatic && backend=="cuda"{
+            progress("先準備 CPU／tiny 備援，再安裝 CUDA／base".into());
+            self.runtime_for("cpu",progress)?;self.speech_model("tiny",progress)?;
+        }
+        Ok((self.runtime_for(backend,progress)?,self.speech_model(model,progress)?))
+    }
     /// CUDA 封裝由官方提供，下載、解壓與 SHA-256 驗證都在專案資料目錄完成。
     pub fn runtime_for(&self,backend:&str,progress:&dyn Fn(String))->Result<PathBuf,String>{
         if !cfg!(all(target_os="windows",target_arch="x86_64")) { return Err("此下載選項僅適用 Windows x64；iOS 不執行外部 EXE".into()); }

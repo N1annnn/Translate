@@ -7,12 +7,12 @@ use std::{collections::VecDeque, panic::{catch_unwind,AssertUnwindSafe}, path::P
 #[serde(rename_all="camelCase")]
 pub struct LiveState {
     pub running:bool, pub status:String, pub captions:VecDeque<Caption>, pub preview:Option<Caption>,
-    pub error:Option<String>, pub translation_device:String, pub peak:f32, pub waveform:Vec<f32>, pub queued:usize,
+    pub error:Option<String>, pub translation_device:String, pub speech_device:String, pub hardware_fallback:Option<String>, pub peak:f32, pub waveform:Vec<f32>, pub queued:usize,
     pub overloads:usize, pub average_ms:f64, pub p95_ms:f64,
     #[serde(skip)] latencies:VecDeque<f64>,
 }
 impl Default for LiveState {
-    fn default()->Self {Self{running:false,status:"已停止 · 尚未擷取音訊".into(),captions:VecDeque::new(),preview:None,error:None,translation_device:"未載入".into(),peak:0.0,waveform:vec![0.0;64],queued:0,overloads:0,average_ms:0.0,p95_ms:0.0,latencies:VecDeque::new()}}
+    fn default()->Self {Self{running:false,status:"已停止 · 尚未擷取音訊".into(),captions:VecDeque::new(),preview:None,error:None,translation_device:"未載入".into(),speech_device:"未載入".into(),hardware_fallback:None,peak:0.0,waveform:vec![0.0;64],queued:0,overloads:0,average_ms:0.0,p95_ms:0.0,latencies:VecDeque::new()}}
 }
 impl LiveState {
     /// 原文辨識一完成就公開，不等待上一段翻譯結束。
@@ -58,9 +58,18 @@ fn guarded(work:impl FnOnce()->Result<(),String>)->Result<(),String> {
 }
 
 /// 語音辨識與翻譯分成兩個有界階段，慢翻譯不堵住音訊與原文更新。
-fn run_session(root:PathBuf,settings:Settings,store:Store,shared:Arc<Mutex<LiveState>>,active:Arc<AtomicBool>,processes:Processes,diagnostics:Diagnostics)->Result<(),String> {
+fn run_session(root:PathBuf,mut settings:Settings,store:Store,shared:Arc<Mutex<LiveState>>,active:Arc<AtomicBool>,processes:Processes,diagnostics:Diagnostics)->Result<(),String> {
     let mut workers=Workers{active:active.clone(),processes:processes.clone(),threads:Vec::new()};
-    let speech=Whisper::start(&settings,&root,&processes)?;
+    let speech=match Whisper::start(&settings,&root,&processes){
+        Ok(speech)=>speech,
+        Err(error) if settings.auto_hardware && settings.speech_backend=="cuda" && active.load(Ordering::Acquire)=>{
+            settings=crate::hardware::cpu_fallback(&settings,&root).ok_or_else(||format!("CUDA 引擎啟動失敗：{error}；CPU 備援未齊全，請到 AI 模型按安裝自動建議"))?;
+            live(&shared).hardware_fallback=Some("CUDA 引擎啟動失敗，本次改用 CPU 備援；停止後可重新偵測".into());
+            diagnostics.event("speech","cpu_fallback",None,None);Whisper::start(&settings,&root,&processes)?
+        },
+        Err(error)=>return Err(error),
+    };
+    live(&shared).speech_device=if settings.speech_backend=="cuda"{"CUDA 引擎（未量測 GPU 使用率）"}else{"CPU"}.into();
     live(&shared).status="正在載入免費離線翻譯套件".into();
     let translator=if settings.translation_provider=="local" {Some(Translator::start(&settings,&root,&processes)?)} else {None};
     live(&shared).translation_device=translator.as_ref().map(|t|t.device.clone()).unwrap_or_else(||"僅原文".into());
@@ -142,7 +151,7 @@ impl Session {
         if !cfg!(target_os="windows") {return Err("此版本的原生音訊來源尚未接入本平台".into());}
         if settings.local_server_path.is_empty() || settings.local_model_path.is_empty() {return Err("請先到 AI 模型頁安裝免費本機辨識引擎與模型".into());}
         let active=Arc::new(AtomicBool::new(true));let stop_requested=Arc::new(AtomicBool::new(false));let stopping=stop_requested.clone();let processes=Processes::new();
-        {let mut state=live(&shared);state.running=true;state.status="正在載入本機模型".into();state.error=None;state.preview=None;state.captions.clear();state.overloads=0;state.queued=0;state.average_ms=0.0;state.p95_ms=0.0;state.latencies.clear();}
+        {let mut state=live(&shared);state.running=true;state.status="正在載入本機模型".into();state.error=None;state.preview=None;state.speech_device="載入中".into();state.translation_device="未載入".into();state.hardware_fallback=None;state.captions.clear();state.overloads=0;state.queued=0;state.average_ms=0.0;state.p95_ms=0.0;state.latencies.clear();}
         let running=active.clone();let children=processes.clone();let diagnostics=Diagnostics::new(&root);let start_state=shared.clone();
         diagnostics.event("pipeline","starting",None,None);
         let worker=thread::Builder::new().name("LiveCaption inference".into()).spawn(move|| {

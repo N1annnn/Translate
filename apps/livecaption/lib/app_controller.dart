@@ -18,6 +18,8 @@ class AppController extends ChangeNotifier {
 
   Map<String, dynamic> get settings => Map<String, dynamic>.from(state['settings'] as Map? ?? {});
   Map<String, dynamic> get live => Map<String, dynamic>.from(state['live'] as Map? ?? {});
+  Map<String, dynamic> get hardware => Map<String, dynamic>.from(state['hardware'] as Map? ?? {});
+  Map<String, dynamic> get hardwarePlan => Map<String, dynamic>.from(state['hardwarePlan'] as Map? ?? {});
   bool get running => live['running'] == true;
   bool get downloading => state['downloadBusy'] == true;
   List<Map<String, dynamic>> get captions => (live['captions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
@@ -29,7 +31,7 @@ class AppController extends ChangeNotifier {
     return result;
   }
 
-  /// 初始化只開資料庫，不自動啟動錄音、下載或區域網路。
+  /// 初始化資料庫並查詢硬體，不自動啟動錄音、下載或區域網路。
   Future<void> initialize(String root) async {
     try {
       final data = await core.request({'op': 'init', 'root': root});

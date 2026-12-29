@@ -21,7 +21,7 @@ $settingsFile = Join-Path $DataDirectory 'settings.json'
 if (Test-Path -LiteralPath $settingsFile) {
     try {
         $settings = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
-        foreach ($name in @('schemaVersion', 'sourceLanguage', 'translationProvider', 'translationDevice', 'speechBackend', 'segmentSeconds', 'silenceSeconds', 'overlapSeconds', 'queueLimit', 'cpuThreads', 'speechTimeoutSeconds', 'translationTimeoutSeconds', 'overlayEnabled')) {
+        foreach ($name in @('schemaVersion', 'sourceLanguage', 'autoHardware', 'translationProvider', 'translationDevice', 'speechBackend', 'segmentSeconds', 'silenceSeconds', 'overlapSeconds', 'queueLimit', 'cpuThreads', 'speechTimeoutSeconds', 'translationTimeoutSeconds', 'overlayEnabled')) {
             if ($null -ne $settings.$name) { $report.settings[$name] = $settings.$name }
         }
     } catch { $report.settings = @{ invalid = $true } }
