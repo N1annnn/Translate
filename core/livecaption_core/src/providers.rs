@@ -92,7 +92,7 @@ impl Translator {
     pub fn start(settings:&Settings,root:&Path,processes:&Processes)->Result<Self,String> {
         let python=Settings::resolve(root,&settings.offline_python_path); let bridge=Settings::resolve(root,&settings.offline_bridge_path);
         let models=Settings::resolve(root,&settings.offline_models_path);
-        if settings.offline_python_path.is_empty() || !python.is_file() || !bridge.is_file() || !models.is_dir() {return Err("請先執行 scripts/setup-offline.ps1 安裝免費翻譯模型".into());}
+        let offline_status=crate::offline::status(settings,root);if !offline_status.ready{return Err(offline_status.message);}
         let mut command=Command::new(python); command.arg("-u").arg(bridge).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
             .env("PYTHONIOENCODING","utf-8").env("ARGOS_PACKAGES_DIR",&models).env("XDG_DATA_HOME",models.parent().unwrap_or(root).join(".argos-state/data"))
             .env("XDG_CACHE_HOME",models.parent().unwrap_or(root).join(".argos-state/cache")).env("XDG_CONFIG_HOME",models.parent().unwrap_or(root).join(".argos-state/config"))
@@ -197,6 +197,8 @@ mod tests {
         let python=std::env::var("LIVECAPTION_TEST_PYTHON").expect("需要測試 Python");
         let root=std::env::current_dir().unwrap().join("../../artifacts/sidecar-fault-tests").join(format!("{}-{}",std::process::id(),chrono::Utc::now().timestamp_micros()));
         std::fs::create_dir_all(&root).unwrap();let root=root.canonicalize().unwrap();let bridge=root.join("fault_bridge.py");
+        // 套件檔案為協定測試替身，Python 不載入模型，不代表翻譯品質驗證。
+        std::fs::create_dir_all(root.join("fixture/model")).unwrap();std::fs::write(root.join("fixture/metadata.json"),b"{}").unwrap();std::fs::write(root.join("fixture/model/model.bin"),b"fixture").unwrap();
         std::fs::write(&bridge,r#"import sys,json,time
 for line in sys.stdin:
     request=json.loads(line)

@@ -108,7 +108,7 @@ fn local_device_settings_migrate_and_roundtrip(){
 fn model_start_failure_keeps_core_responsive(){
     let root=directory("start-failure");let call=|request:serde_json::Value|serde_json::from_str::<serde_json::Value>(&dispatch(&request.to_string())).unwrap();
     assert_eq!(call(serde_json::json!({"op":"init","root":root}))["ok"],true);
-    assert_eq!(call(serde_json::json!({"op":"settings","changes":{"autoHardware":false,"localServerPath":"missing-server.exe","localModelPath":"missing-model.bin"}}))["ok"],true);
+    assert_eq!(call(serde_json::json!({"op":"settings","changes":{"autoHardware":false,"translationProvider":"source","localServerPath":"missing-server.exe","localModelPath":"missing-model.bin"}}))["ok"],true);
     assert_eq!(call(serde_json::json!({"op":"start"}))["ok"],true);
     let clock=std::time::Instant::now();
     loop {

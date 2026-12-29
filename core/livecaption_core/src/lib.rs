@@ -7,6 +7,7 @@ pub mod engine;
 pub mod hardware;
 pub mod models;
 pub mod native_overlay;
+pub mod offline;
 pub mod overlay;
 pub mod providers;
 pub mod queue;
@@ -44,10 +45,11 @@ impl Backend {
     }
     /// 依平台回報真實能力，尚未接入的音訊與懸浮功能不當成已完成。
     fn snapshot(&self)->Result<Value,String> {
+        let settings=self.settings.lock().unwrap().clone();let offline_status=offline::status(&settings,&self.root);
         Ok(json!({"apiVersion":1,"coreVersion":env!("CARGO_PKG_VERSION"),"build":option_env!("LIVECAPTION_BUILD").unwrap_or("development"),"platform":std::env::consts::OS,"architecture":std::env::consts::ARCH,
             "capabilities":{"systemAudio":cfg!(target_os="windows"),"microphone":false,"overlay":cfg!(target_os="windows"),"replayKit":false,"pictureInPicture":false,"cloud":false},
-            "settings":*self.settings.lock().unwrap(),"live":*self.live.lock().unwrap(),"downloadBusy":*self.download_busy.lock().unwrap(),"dataDirectory":self.root,
-            "hardware":self.hardware,"hardwarePlan":*self.hardware_plan.lock().unwrap(),
+            "settings":settings,"live":*self.live.lock().unwrap(),"downloadBusy":*self.download_busy.lock().unwrap(),"dataDirectory":self.root,
+            "hardware":self.hardware,"hardwarePlan":*self.hardware_plan.lock().unwrap(),"offlineTranslation":offline_status,
             "paidRequests":false,"limitations":["前置語音篩選使用能量門檻","離線 Argos 採逐段翻譯，韓日文會經英文轉譯","iOS 原生音訊與 PiP 尚未完成","雲端 Provider 尚未移植至 Rust 版本","硬體建議不是實際速度測量；CUDA 相依性仍需啟動驗證"]}))
     }
     /// 所有功能命令均有實際後端；不存在的操作直接回傳錯誤。
@@ -55,6 +57,16 @@ impl Backend {
         match required(request,"op")? {
             "snapshot"=>self.snapshot(),
             "refreshHardware"=>{self.refresh_hardware()?;self.snapshot()},
+            "discoverOffline"=>{
+                self.ensure_idle()?;
+                let executable=std::env::current_exe().map_err(|_|"無法取得程式位置，請手動連結既有翻譯環境")?;
+                let mut settings=self.settings.lock().unwrap();offline::try_auto_link(&mut settings,&self.root,&executable)?;drop(settings);self.snapshot()
+            },
+            "linkOffline"=>{
+                self.ensure_idle()?;
+                let paths=offline::find_existing(&PathBuf::from(required(request,"folder")?))?;
+                let mut settings=self.settings.lock().unwrap();paths.save_link(&mut settings,&self.root)?;drop(settings);self.snapshot()
+            },
             "overlayShow"=>{if !self.overlay.as_ref().is_some_and(|o|o.exists()){self.overlay=None;self.overlay=Some(native_overlay::Overlay::start(self.root.clone(),self.settings.clone(),self.live.clone())?);}Ok(json!(self.overlay.as_ref().unwrap().info()?))},
             "overlayInfo"=>Ok(json!(self.overlay.as_ref().ok_or("字幕視窗尚未建立")?.info()?)),
             "overlayHide"=>{if let Some(overlay)=self.overlay.as_ref(){overlay.hide();}Ok(json!({"hidden":true}))},
@@ -64,7 +76,7 @@ impl Backend {
             "settings"=>{
                 let changes=request["changes"].as_object().ok_or("需要 settings changes")?;
                 let controls_hardware=changes.keys().any(|key|hardware::CONTROLLED_SETTINGS.contains(&key.as_str()) || key=="autoHardware");
-                if controls_hardware{self.ensure_idle()?;}
+                if controls_hardware || changes.keys().any(|key|offline::SETTING_KEYS.contains(&key.as_str())){self.ensure_idle()?;}
                 let mut config=self.settings.lock().unwrap();let mut merged=serde_json::to_value(&*config).map_err(|e|e.to_string())?;
                 for (key,value) in changes {merged[key]=value.clone();}
                 let mut updated:Settings=serde_json::from_value(merged).map_err(|e|e.to_string())?;updated.validate()?;
@@ -74,6 +86,7 @@ impl Backend {
             "start"=>{
                 if self.session.as_ref().is_some_and(|s|s.running()){return Err("工作階段已啟動".into());}
                 if *self.download_busy.lock().unwrap(){return Err("請等待模型下載完成".into());}
+                {let settings=self.settings.lock().unwrap();if settings.translation_provider=="local"{let status=offline::status(&settings,&self.root);if !status.ready{return Err(status.message);}}}
                 self.session=None;self.refresh_hardware()?;self.session=Some(Session::start(self.root.clone(),self.settings.lock().unwrap().clone(),self.store.clone(),self.live.clone())?);self.snapshot()
             },
             "stop"=>{if let Some(mut session)=self.session.take(){session.stop();}self.snapshot()},

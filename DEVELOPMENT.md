@@ -41,6 +41,8 @@ Rust CLI 原始碼位於 `core/livecaption_core/src/bin/livecaption_cli.rs`，�
 
 ## 免費離線翻譯
 
+直接雙擊 EXE 與 scripts/start.ps1 可能使用不同設定目錄。0.1.3 在 App 初始化後查詢既有安裝；`discoverOffline` 自動尋找固定專案結構，`linkOffline` 由使用者選取資料夾，只保存三個翻譯路徑並備份目標設定，不搬移歷史或下載模型。詳見 [OFFLINE-LINK.md](OFFLINE-LINK.md)。
+
 ```powershell
 .\scripts\setup-offline.ps1 -SkipSpeech
 ```
@@ -58,3 +60,5 @@ Rust CLI 原始碼位於 `core/livecaption_core/src/bin/livecaption_cli.rs`，�
 5. 完成交付安裝程式與完整平台支援文件；一鍵啟動、建置及測試腳本已提供。
 
 `scripts/build.ps1` 與 `scripts/test.ps1` 已提供主要架構的建置與測試。`scripts/start.ps1` 啟動 Flutter／Rust；舊 .NET 原型保留於 `scripts/start-legacy.ps1`。
+
+測試與建置請依序執行；Flutter 的原生外掛 hooks 共用快取鎖，在較慢的電腦併行可能超過五分鐘等待上限。

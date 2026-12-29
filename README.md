@@ -1,10 +1,10 @@
 # LiveCaption AI
 
-0.1.2 新增硬體自動設定，請先看 [HARDWARE-AUTO.md](HARDWARE-AUTO.md)。前版低延遲與穩定性修正見 [FIXES-0.1.1.md](FIXES-0.1.1.md)。
+已安裝翻譯卻仍顯示找不到模型，請看 **0.1.3 [離線環境連結修正](OFFLINE-LINK.md)**。硬體自動設定見 [HARDWARE-AUTO.md](HARDWARE-AUTO.md)，前版低延遲與穩定性修正見 [FIXES-0.1.1.md](FIXES-0.1.1.md)。
 
 Windows / iOS 共用的即時語音辨識與繁體中文字幕專案。
 
-**0.1.2 已完成 Windows Release 建置、本機硬體偵測與 UI 測試，仍是開發版本，尚未完成另一台 RTX 3070 與完整音訊端到端驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
+**0.1.3 已完成 Windows Release 建置與離線環境連結功能測試，仍是開發版本，尚未完成另一台 RTX 3070 與完整音訊端到端驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
 
 ## 目前進度
 
@@ -13,6 +13,7 @@ Windows / iOS 共用的即時語音辨識與繁體中文字幕專案。
 - Rust 已實作設定、WASAPI 擷取介面、音訊分段、字幕去重、SQLite 字典與歷史、字幕匯出、本機模型下載與推論管線。
 - 優先採用免費本機模式：whisper.cpp 語音辨識，以及 Argos + OpenCC 繁體中文翻譯。
 - 預設偵測 CPU／記憶體與 CUDA 驅動，套用 CPU／tiny 或 CUDA／base 低延遲起始設定；下載仍須按鈕啟動，支援手動模式與啟動失敗的 CPU 備援。
+- 直接開啟 EXE 時可尋找專案內既有翻譯環境，亦可選資料夾連結；保留設定備份，不必因資料位置不同重複下載模型。
 - Rust 功能／子行程／原生繪圖、Flutter 分析與字幕更新、Python 橋接測試均已通過；範圍及限制見 [TESTING.md](TESTING.md)。
 - Windows 懸浮字幕由 Rust／Win32 繪製，不啟動第二個 Flutter engine；本機三輪實際 UI 啟閉測試通過。
 - Flutter / Rust 版本的跨裝置同步、雲端 Provider、iOS 原生擷取、PiP 及 iOS 實機測試尚未完成。

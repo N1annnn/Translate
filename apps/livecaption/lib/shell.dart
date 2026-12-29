@@ -91,6 +91,7 @@ class _LiveCaptionShellState extends State<LiveCaptionShell> with WidgetsBinding
       'passed': errors.isEmpty && visited.length == labels.length && overlaySafe,
       'pages': visited, 'errors': errors, 'nativeCoreLoaded': widget.controller.ready,
       'hardware': widget.controller.hardware, 'hardwarePlan': widget.controller.hardwarePlan,
+      'offlineTranslation': widget.controller.offlineTranslation,
       'recording': widget.controller.running, 'paidRequests': false,
       'overlay': overlay, 'mainWindowSurvivedOverlayHide': overlaySafe,
       'mainWindow': mainWindow,

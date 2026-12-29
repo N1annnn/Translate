@@ -1,6 +1,18 @@
-# 測試狀態（0.1.2）
+# 測試狀態（0.1.3）
 
 以下區分功能、真正本機翻譯、原生 UI 與尚未驗證的硬體，不用測試替身冒充模型品質或音訊測量。
+
+## 0.1.3 離線環境連結
+
+- 已確認目前電腦的專案 runtime-data 三個翻譯路徑完整、三組模型存在；雙擊 EXE 使用的應用程式支援目錄設定卻是空白。先備份該設定，再只更新 offlinePythonPath、offlineBridgePath、offlineModelsPath，事後核對沒有改動其他偏好。記錄：`artifacts/offline-link/current-host-repair.json`。
+- Rust 33 個整合測試與 3 個子行程／回應／原生繪圖測試通過，共 36 項。新增 6 項涵蓋不同資料目錄自動連結、備份與偏好／歷史保留、自訂環境保留、空模型目錄、搬移後舊絕對路徑及核心啟動前檢查。
+- 真正英／日／韓六句文字翻譯流程通過，沒有下載模型、擷取音訊或付費請求。當時同時有 Windows 編譯，耗時受 CPU 負載影響，不用於效能比較；韓文仍有已知錯譯，未通過語意品質驗收。記錄：`artifacts/offline-link/translation-smoke.json`。
+- Windows 0.1.3 Release 建置成功。首次將 test.ps1 與 build.ps1 併行，Flutter 原生外掛共用鎖超過五分鐘而使測試逾時；已改為建置完成後單獨執行測試，保留原始記錄 `artifacts/offline-link/flutter-lock-timeout.log`。
+- 單獨重跑 `scripts/test.ps1 -NativeWindows` 全部通過：Rust 36 項、Flutter analyze 無問題與 8 項 Flutter 測試、Python 4 項。新增介面測試確認啟動查詢、選資料夾只連結、取消選擇不改設定，沒有啟動擷取或下載。
+- 真正 0.1.3 GUI 以另一個工作區資料目錄與空白翻譯欄位啟動，成功連結現有 3 個套件；11 頁渲染、退出 0，備份雜湊與原設定相符，偏好保留，來源設定未改，也沒有擷取音訊。記錄：`artifacts/offline-link/ui-20261229-144634/summary.json`。
+- 交付測試包的 15 個檔案 SHA-256 核對相符；在另一個空白設定目錄重跑相同 GUI 流程，仍自動連結 3 個套件，備份／偏好核對通過，退出 0。記錄：`artifacts/offline-link/packaged-ui-20261229-144935/summary.json`。ZIP 不含 Python、模型、設定或字幕資料。
+
+使用方式見 [OFFLINE-LINK.md](OFFLINE-LINK.md)。能力與路徑檢查不代表完整音訊辨識／字幕端到端驗收；RTX 3070、iOS 與原報另一台約 10 秒退出仍需實機重測。
 
 ## 0.1.2 硬體自動設定
 

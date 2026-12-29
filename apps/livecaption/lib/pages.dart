@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 import 'app_controller.dart';
 import 'hardware_panel.dart';
+import 'offline_panel.dart';
 import 'subtitle_window.dart';
 
 /// 各功能頁只提供已接入的動作，未完成的能力使用說明文字。
@@ -118,6 +119,7 @@ class _FeaturePageState extends State<FeaturePage> {
     const SizedBox(height: 18), note('來源為 whisper.cpp 官方發布與 Hugging Face，啟用前核對 SHA-256。CPU 可先試 tiny／base。NVIDIA 顯卡可選 CUDA 引擎，需相容驅動；是否成功加速須於該機驗證。'),
     field('whisper-server.exe 路徑', 'localServerPath'), field('辨識模型路徑', 'localModelPath'),
     section('免費離線翻譯'),
+    OfflinePanel(controller: c),
     choice('翻譯運算裝置（下一次開始生效）', 'translationDevice', {'auto': '自動：GPU 可用時優先，失敗回 CPU', 'cpu': 'CPU INT8', 'cuda': 'NVIDIA CUDA（缺依賴時回報錯誤）'}),
     note('本次翻譯裝置：${c.live['translationDevice'] ?? '未載入'}。辨識與翻譯分開運作，GPU 依賴不齊時可保留 CPU 翻譯。'),
     note('開發版本請執行 scripts/setup-offline.ps1，安裝 Argos、OpenCC 及英／韓／日翻譯模型。韓文、日文會經英文轉譯，品質可能低於大型語言模型。'),
@@ -199,8 +201,8 @@ class _FeaturePageState extends State<FeaturePage> {
     section('進階功能'), for (final index in [1, 2, 3, 4, 6, 7, 10]) ListTile(contentPadding: EdgeInsets.zero, title: Text(['', '音訊來源', 'AI 模型', '字幕外觀', '專有名詞', '', '效能監控', '使用量統計', '', '', '關於程式'][index]), trailing: const Icon(Icons.chevron_right), onTap: () => widget.onNavigate(index)),
     section('本機資料位置'), SelectableText(c.state['dataDirectory'].toString()), TextButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: c.state['dataDirectory'].toString())), icon: const Icon(Icons.copy), label: const Text('複製資料路徑')),
   ];
-  List<Widget> _about() => [section('LiveCaption AI 0.1.2 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
-    note('版本識別：Flutter／Rust · 硬體自動設定版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
+  List<Widget> _about() => [section('LiveCaption AI 0.1.3 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
+    note('版本識別：Flutter／Rust · 離線環境連結修正版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
     note('依原 TXT 的跨平台方向開發，目前仍有未完成的驗收項目，並非已通過全部測試的商品發布版。'),
     for (final limitation in c.state['limitations'] as List? ?? []) note('• $limitation'),
     note('隱私：不自動錄音、不自動開啟雲端，也不保存原始音訊。模型下載會連線到官方來源，擷取與模型工作可明確停止。'),

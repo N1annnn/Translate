@@ -7,6 +7,7 @@
 - `apps/livecaption`：單一 Flutter 應用程式，共用資料模型、設定、字典、歷史與字幕呈現。Windows 使用側邊導覽；iPhone 使用底部導覽；iPad 使用依寬度調整的版面。
 - `core/livecaption_core`：Rust 音訊分段、字幕上下文與去重、工作階段、Provider、SQLite、模型管理及桌面音訊介面。
 - `hardware` 只負責能力查詢、低延遲建議及已安裝檔案選擇；`models` 只在明確安裝命令下載；`engine` 負責自動模式的 CUDA 啟動失敗／CPU 備援。能力快照與實際載入裝置分開顯示，不以偵測代替推論測試。
+- `offline` 負責現有翻譯環境的檔案檢查、有限範圍尋找、三欄連結與設定備份。Dart 初始化後才提出連結查詢，Provider 載入模型前共用檢查結果，不將資料夾存在當成模型已準備好。
 - Dart / Rust 採穩定 C ABI 與 UTF-8 JSON 請求 / 結果介面；Dart FFI 是 TXT 允許的替代 FFI 方式。介面版本明確、錯誤為結構化回傳，Rust 配置的字串由同一組件釋放。
 - Windows WASAPI 保留原生實作；iOS 麥克風、ReplayKit、Keychain 與生命週期須透過公開平台介面接入。Flutter 不會讓 iOS 自動取得 Windows 的系統音訊或跨 App 懸浮能力。
 - 字幕傳輸協定與字典 / 歷史格式共用；iOS 優先提供接收 Windows 字幕的模式，其他能力依實際支援狀態明確標示。
