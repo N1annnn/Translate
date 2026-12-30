@@ -1,17 +1,17 @@
 # LiveCaption AI
 
-已安裝翻譯卻仍顯示找不到模型，請看 **0.1.3 [離線環境連結修正](OFFLINE-LINK.md)**。硬體自動設定見 [HARDWARE-AUTO.md](HARDWARE-AUTO.md)，前版低延遲與穩定性修正見 [FIXES-0.1.1.md](FIXES-0.1.1.md)。
+韓文白話翻譯、暫譯逐步修訂與 64 筆本機測試見 **[0.1.4 實作與實測限制](QUALITY-0.1.4.md)**，論文與開源參考見 [研究紀錄](REALTIME-RESEARCH.md)。已安裝卻找不到模型見 [離線環境連結](OFFLINE-LINK.md)，硬體設定見 [HARDWARE-AUTO.md](HARDWARE-AUTO.md)。
 
 Windows / iOS 共用的即時語音辨識與繁體中文字幕專案。
 
-**0.1.3 已完成 Windows Release 建置與離線環境連結功能測試，仍是開發版本，尚未完成另一台 RTX 3070 與完整音訊端到端驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
+**0.1.4 為開發版本，尚未完成真人韓文 1 秒內端到端與另一台 RTX 3070 驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
 
 ## 目前進度
 
 - 已建立 Flutter Windows / iOS 專案與共用功能頁面。
 - 已建立 Dart FFI 與 Rust 核心的 UTF-8 JSON 命令介面。
 - Rust 已實作設定、WASAPI 擷取介面、音訊分段、字幕去重、SQLite 字典與歷史、字幕匯出、本機模型下載與推論管線。
-- 優先採用免費本機模式：whisper.cpp 語音辨識，以及 Argos + OpenCC 繁體中文翻譯。
+- 優先採用免費本機模式：whisper.cpp 語音辨識；可選 HY-MT 白話直譯與串流暫譯，亦保留 Argos + OpenCC。HY 模型須先確認官方自訂授權與適用地區。
 - 預設偵測 CPU／記憶體與 CUDA 驅動，套用 CPU／tiny 或 CUDA／base 低延遲起始設定；下載仍須按鈕啟動，支援手動模式與啟動失敗的 CPU 備援。
 - 直接開啟 EXE 時可尋找專案內既有翻譯環境，亦可選資料夾連結；保留設定備份，不必因資料位置不同重複下載模型。
 - Rust 功能／子行程／原生繪圖、Flutter 分析與字幕更新、Python 橋接測試均已通過；範圍及限制見 [TESTING.md](TESTING.md)。

@@ -1,6 +1,20 @@
-# 測試狀態（0.1.3）
+# 測試狀態（0.1.4）
 
 以下區分功能、真正本機翻譯、原生 UI 與尚未驗證的硬體，不用測試替身冒充模型品質或音訊測量。
+
+## 0.1.4 白話直譯與暫譯修訂
+
+- `scripts/test.ps1 -NativeWindows` 全部通過：Rust 42 項一般測試＋原生繪圖及子行程故障／取消 2 項，共 44 項；Flutter analyze 無問題與 10 項測試；Python 翻譯橋接 4 項。測試涵蓋暫稿／定稿優先、串流格式與截斷、取消、助詞邊界、明確下載與授權、環境連結備份及定稿事件不重送。原始記錄：`artifacts/tests/`。
+- 真正本機模型完成 64 筆韓文文字直譯、64 筆合成韓文辨識、新舊同樣 12 句辨識比較與 12 筆 640ms 不完整音訊辨識。原始逐筆內容、首字／首四漢字／完成時間保留於 `artifacts/quality-latency/korean-64.json`。
+- 第一輪小聲學視窗出現嚴重重複；比較 128／256／512 視窗後撤回過小設定。第一輪失敗結果與比較仍保留在 `korean-64-first-pass.json`、`acoustic-grid.json`，沒有只保留成功案例。
+- 使用 Microsoft Heami 本機合成音訊，沒有錄製使用者或系統音訊、播放聲音、抓取影片。參考翻譯自行編寫，未經人工認證；結果**沒有**通過真人直播品質或 1 秒端到端驗收，仍有已知語意錯譯與人名問題。
+- 本機模型來源、雜湊與授權已保存。僅安裝 CPU 直譯引擎，沒有下載／量測另一台 RTX 3070 的 CUDA 直譯引擎；GPU 選擇的單元測試是決策替身。
+- 目前電腦的 runtime-data 與雙擊 EXE 使用的設定均先備份，再套用已同意的 HY 模型及韓文即時設定；保留文字歷史開關與其他偏好。記錄：`artifacts/quality-latency/settings-applied.json`。不開始音訊。
+- `scripts/build.ps1` 完成 0.1.4 Windows Release 建置。真正主畫面已檢視，顯示韓文／HY-MT、本機模式、已停止與關閉的文字歷史。工具點擊導覽遇到快取元素／截圖目標錯誤，沒有宣稱滑鼠互動已驗證。
+- 真正 Release CLI 在另一資料目錄成功尋找現有 HY 檔案，備份與原設定位元組一致、保留核心支援的其他偏好，未啟動音訊或下載。記錄：`artifacts/quality-latency/core-link-20261230-165210/summary.json`。
+- `scripts/package.ps1` 依 CMake 清單封裝；打包版本以獨立資料目錄執行 `--ui-smoke`，11 頁渲染、原生字幕視窗獨立性／隱藏後主視窗存活及正常退出（0）通過，HY 檔案已連結，沒有擷取音訊。記錄：`artifacts/quality-latency/packaged-ui-20261230-165338/summary.json`。不包含模型、Python、設定與字幕資料。
+
+實測數字與已知限制見 [QUALITY-0.1.4.md](QUALITY-0.1.4.md)，論文及開源依據見 [REALTIME-RESEARCH.md](REALTIME-RESEARCH.md)。以下舊版結果保留作歷史，不當成新版未測能力的證據。
 
 ## 0.1.3 離線環境連結
 

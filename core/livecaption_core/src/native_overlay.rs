@@ -7,7 +7,10 @@ use std::{path::PathBuf, sync::{Arc, Mutex}};
 pub struct OverlayInfo { pub handle:u64, pub visible:bool, pub bounds:Vec<i32>, pub renderer:&'static str }
 
 /// 完成譯文不被持續的新原文遮住；第一段尚無譯文時才顯示原文預覽。
-pub fn subtitle_caption(live:&LiveState)->Option<crate::text::Caption>{live.captions.back().cloned().or_else(||live.preview.clone())}
+pub fn subtitle_caption(live:&LiveState)->Option<crate::text::Caption>{
+    if let Some(mut draft)=live.translation_preview.clone().filter(|c|!c.translation.is_empty()) {draft.translation=format!("暫譯：{}",draft.translation);return Some(draft);}
+    live.captions.back().cloned().or_else(||live.preview.clone())
+}
 
 #[cfg(target_os="windows")]
 mod windows {

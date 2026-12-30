@@ -2,7 +2,7 @@ use crate::config::Settings;
 use serde::Serialize;
 use std::{fs, path::{Path, PathBuf}};
 
-pub const SETTING_KEYS: &[&str] = &["offlinePythonPath", "offlineBridgePath", "offlineModelsPath"];
+pub const SETTING_KEYS: &[&str] = &["offlinePythonPath", "offlineBridgePath", "offlineModelsPath", "localTranslationEngine", "hyServerPath", "hyModelPath", "hyBackend", "hyLicenseAccepted", "speechRealtime", "sourceLanguage", "translationProvider"];
 
 /// 只檢查本機檔案是否齊全；真正套件相容性與模型載入留給翻譯 Provider 驗證。
 #[derive(Clone, Debug, Serialize)]
@@ -56,7 +56,18 @@ impl Paths {
 }
 
 /// 所有平台共用的路徑檢查；不執行 Python，也不讀取字幕資料庫。
-pub fn status(settings: &Settings, root: &Path) -> Status { Paths::from_settings(settings, root).status() }
+pub fn status(settings: &Settings, root: &Path) -> Status { if settings.local_translation_engine=="hy" {crate::direct::status(settings,root)}else{Paths::from_settings(settings, root).status()} }
+
+/// 連結直譯檔案只改本機路徑；授權須由此使用者事先明確確認。
+pub fn link_existing(settings:&mut Settings,root:&Path,folder:&Path)->Result<(),String>{
+    if settings.local_translation_engine!="hy" {return find_existing(folder)?.save_link(settings,root);}
+    if !folder.is_absolute() || !folder.is_dir(){return Err("請選擇已安裝模型的完整資料夾路徑".into());}
+    let (server,model,backend)=crate::direct::find_existing(folder).ok_or("所選資料夾沒有完整 HY-MT 模型與 llama.cpp 引擎")?;
+    let mut updated=settings.clone();updated.hy_server_path=server.to_string_lossy().into();updated.hy_model_path=model.to_string_lossy().into();updated.hy_backend=backend;
+    let status=crate::direct::status(&updated,root);if !status.ready{return Err(status.message);}
+    let previous=root.join("settings.json");if previous.is_file(){fs::copy(previous,root.join(format!("settings.before-direct-link-{}.json",chrono::Utc::now().timestamp_micros()))).map_err(|_|"無法備份原設定，尚未變更連結")?;}
+    updated.save(root)?;*settings=updated;Ok(())
+}
 
 fn from_data_directory(root: &Path) -> Option<Paths> {
     let file = root.join("settings.json");
@@ -89,6 +100,10 @@ pub fn try_auto_link(settings: &mut Settings, root: &Path, executable: &Path) ->
     if status(settings, root).ready { return Ok(None); }
     let locations = root.ancestors().take(3).chain(executable.parent().into_iter().flat_map(|p| p.ancestors().take(8)));
     for project in locations {
+        if settings.local_translation_engine=="hy" {
+            if settings.hy_license_accepted && crate::direct::find_existing(project).is_some(){link_existing(settings,root,project)?;return Ok(Some(project.into()));}
+            continue;
+        }
         // 只有明確的 LiveCaption 專案結構才自動讀取其資料目錄。
         if !project.join("providers/local/argos_bridge.py").is_file() || !project.join(".tools/offline-python/Scripts/python.exe").is_file() { continue; }
         if let Ok(paths) = find_existing(project) { paths.save_link(settings, root)?; return Ok(Some(project.to_path_buf())); }

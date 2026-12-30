@@ -17,6 +17,7 @@ pub struct Caption {
 }
 
 /// 有界上下文與重疊去重；真實、未重疊的重複發言仍保留。
+#[derive(Clone)]
 pub struct Context { previous: String, previous_end: f64, turns: VecDeque<(String, String)>, maximum: usize }
 impl Context {
     /// 上下文以 Unicode 字元計算，不在 UTF-8 字元中間截斷。

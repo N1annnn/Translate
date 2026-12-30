@@ -8,7 +8,13 @@ pub struct Settings {
     pub schema_version: u32,
     pub audio_device_id: String,
     pub source_language: String,
+    pub speech_realtime: bool,
     pub translation_provider: String,
+    pub local_translation_engine: String,
+    pub hy_server_path: String,
+    pub hy_model_path: String,
+    pub hy_backend: String,
+    pub hy_license_accepted: bool,
     pub auto_hardware: bool,
     pub translation_device: String,
     pub speech_backend: String,
@@ -48,8 +54,9 @@ pub struct Settings {
 impl Default for Settings {
     /// 預設採免費本機模式，啟動時不擷取音訊、不開啟雲端。
     fn default() -> Self {
-        Self { schema_version: 1, audio_device_id: "default".into(), source_language: "auto".into(),
-            translation_provider: "local".into(), auto_hardware: true, translation_device: "auto".into(), speech_backend: "cpu".into(), local_server_path: String::new(), local_model_path: String::new(),
+        Self { schema_version: 1, audio_device_id: "default".into(), source_language: "auto".into(), speech_realtime: true,
+            translation_provider: "local".into(), local_translation_engine: "argos".into(), hy_server_path: String::new(), hy_model_path: String::new(), hy_backend: "cpu".into(), hy_license_accepted: false,
+            auto_hardware: true, translation_device: "auto".into(), speech_backend: "cpu".into(), local_server_path: String::new(), local_model_path: String::new(),
             offline_python_path: String::new(), offline_bridge_path: String::new(), offline_models_path: String::new(),
             save_history: false, light_theme: false, segment_seconds: 1.5, silence_seconds: 0.35, overlap_seconds: 0.2,
             voice_threshold: 0.009, queue_limit: 2, speech_timeout_seconds: 15.0, translation_timeout_seconds: 15.0, cpu_threads: 0, context_characters: 2000, subtitle_seconds: 7.0,
@@ -83,6 +90,9 @@ impl Settings {
         if self.overlay_bounds.len()!=4 || self.overlay_bounds.iter().any(|v|!v.is_finite()) {self.overlay_bounds.clear();}
         if !["local", "source"].contains(&self.translation_provider.as_str()) {
             return Err("Flutter / Rust 版本目前只啟用免費本機翻譯或僅辨識模式".into());
+        }
+        if !["argos", "hy"].contains(&self.local_translation_engine.as_str()) || !["cpu", "cuda"].contains(&self.hy_backend.as_str()) {
+            return Err("不支援的離線翻譯模型或引擎".into());
         }
         if !["auto", "cpu", "cuda"].contains(&self.translation_device.as_str()) || !["cpu", "cuda"].contains(&self.speech_backend.as_str()) {
             return Err("不支援的本機運算裝置".into());

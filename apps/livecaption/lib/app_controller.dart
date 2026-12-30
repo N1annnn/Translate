@@ -28,7 +28,14 @@ class AppController extends ChangeNotifier {
   List<Map<String, dynamic>> get displayCaptions {
     final result = captions;
     final preview = live['preview'];
-    if (preview is Map && !result.any((c) => c['sessionId'] == preview['sessionId'] && c['sequence'] == preview['sequence'])) result.add(Map<String, dynamic>.from(preview));
+    if (preview is Map && !result.any((c) => c['sessionId'] == preview['sessionId'] && c['sequence'] == preview['sequence'])) result.add({...Map<String, dynamic>.from(preview), 'partial': true});
+    final translation = live['translationPreview'];
+    if (translation is Map && !captions.any((c) => c['sessionId'] == translation['sessionId'] && c['sequence'] == translation['sequence'])) {
+      final index = result.indexWhere((c) => c['sessionId'] == translation['sessionId'] && c['sequence'] == translation['sequence']);
+      final draft = {...Map<String, dynamic>.from(translation), 'partial': true};
+      if (index >= 0) { result[index] = draft; } else { result.add(draft); }
+    }
+    result.sort((a, b) => (a['sequence'] as int).compareTo(b['sequence'] as int));
     return result;
   }
 
@@ -43,7 +50,7 @@ class AppController extends ChangeNotifier {
         catch (exception) { error = exception.toString(); }
       }
       ready = true;
-      _timer = Timer.periodic(const Duration(milliseconds: 350), (_) => refresh());
+      _timer = Timer.periodic(const Duration(milliseconds: 160), (_) => refresh());
     } catch (exception) { error = exception.toString(); }
     if (!_disposed) notifyListeners();
   }

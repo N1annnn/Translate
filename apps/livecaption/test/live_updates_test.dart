@@ -21,6 +21,20 @@ class StateCore implements CoreTransport {
 Map<String, dynamic> caption(int sequence, String translation) => {'sessionId': 'unit', 'sequence': sequence, 'source': 'unit source', 'translation': translation};
 
 void main() {
+  test('串流暫譯持續替換同一段，僅定稿送出完成事件', () async {
+    final core = StateCore(); final c = AppController(core); final completed = <int>[];
+    c.captionListeners.add((value) => completed.add(value['sequence'] as int));
+    try {
+      await c.initialize('unit');
+      (core.state['live'] as Map)['preview'] = caption(1, '');
+      (core.state['live'] as Map)['translationPreview'] = caption(1, '請');
+      await c.refresh(); expect(c.displayCaptions.single['translation'], '請'); expect(c.displayCaptions.single['partial'], true); expect(completed, isEmpty);
+      (core.state['live'] as Map)['translationPreview'] = caption(1, '請稍等');
+      await c.refresh(); expect(c.displayCaptions.single['translation'], '請稍等'); expect(c.captions, isEmpty);
+      (core.state['live'] as Map)['captions'] = [caption(1, '請稍等一下。')];
+      await c.refresh(); await c.refresh(); expect(c.displayCaptions.single['translation'], '請稍等一下。'); expect(c.displayCaptions.single['partial'], isNull); expect(completed, [1]);
+    } finally { c.dispose(); }
+  });
   test('原文立即出現，譯文更新不重送完成事件', () async {
     final core = StateCore(); final controller = AppController(core);
     final completed = <int>[];

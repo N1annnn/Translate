@@ -141,18 +141,39 @@ fn apply_profile(settings: &mut Settings, root: &Path, selected: &Profile) {
     settings.queue_limit = selected.queue_limit;
 }
 
+/// 直譯只選已安裝且符合驅動的引擎；不因偵測到顯卡而下載模型或改授權。
+fn apply_translation_runtime(settings:&mut Settings,root:&Path,hardware:&HardwareInfo){
+    if settings.local_translation_engine!="hy"{return;}
+    let cuda=hardware.recommended().backend=="cuda" && hardware.cuda_devices.iter().any(|d|d.memory_bytes>=4*1024*1024*1024);
+    let model=Settings::resolve(root,&settings.hy_model_path);let server=Settings::resolve(root,&settings.hy_server_path);
+    let mut locations=vec![root.join("models")];
+    if let Some(parent)=model.parent().and_then(|p|p.parent()){locations.push(parent.into());}
+    if let Some(parent)=server.parent().and_then(|p|p.parent()){locations.push(parent.into());}
+    for backend in if cuda {vec!["cuda","cpu"]}else{vec!["cpu"]}{
+        for models in &locations{
+            let runtime=models.join(format!("translation-runtime-{}-{backend}",crate::direct::RUNTIME_VERSION));
+            for path in [runtime.join("llama-server.exe"),runtime.join("bin/llama-server.exe")]{
+                if path.is_file(){settings.hy_server_path=portable(root,Some(path));settings.hy_backend=backend.into();settings.translation_device=if backend=="cuda"{"auto"}else{"cpu"}.into();return;}
+            }
+        }
+    }
+}
+
 /// 開啟自動模式才改模型與效能；缺少 CUDA 引擎時先套 CPU，下載始終由按鈕觸發。
 pub fn apply_automatic(settings: &mut Settings, root: &Path, hardware: &HardwareInfo) -> HardwarePlan {
-    let recommended = hardware.recommended();
+    let mut recommended = hardware.recommended();
+    if settings.speech_realtime && settings.local_translation_engine=="hy" {recommended.segment_seconds=2.4;recommended.silence_seconds=0.24;}
     let recommended_installed = server_path(settings, root, &recommended.backend).is_some()
         && root.join("models").join(format!("ggml-{}.bin", recommended.model)).is_file();
     let mut message = if settings.auto_hardware { "已依硬體套用低延遲起始設定；實際速度尚待測試" } else { "手動模式：保留目前引擎、模型與效能設定" }.to_string();
     if settings.auto_hardware {
-        let selected = if recommended.backend == "cuda" && server_path(settings, root, "cuda").is_none() {
+        let mut selected = if recommended.backend == "cuda" && server_path(settings, root, "cuda").is_none() {
             message = "偵測到可用 CUDA 驅動，但尚未安裝 CUDA 引擎；目前先選 CPU，請按安裝自動建議".into();
             profile("cpu", hardware.logical_cpus, hardware.memory_bytes)
         } else { recommended.clone() };
+        if settings.speech_realtime && settings.local_translation_engine=="hy" {selected.segment_seconds=2.4;selected.silence_seconds=0.24;}
         apply_profile(settings, root, &selected);
+        apply_translation_runtime(settings,root,hardware);
     }
     let runtime_ready = !settings.local_server_path.is_empty() && Settings::resolve(root, &settings.local_server_path).is_file();
     let model_ready = !settings.local_model_path.is_empty() && Settings::resolve(root, &settings.local_model_path).is_file();

@@ -1,0 +1,390 @@
+{
+  "provenance": "Original self-authored synthetic test sentences; references are assistant-authored, not human-certified. No user captions or downloaded media.",
+  "license": "CC0-1.0",
+  "cases": [
+    {
+      "id": "ko-01",
+      "category": "daily",
+      "source": "오늘 날씨가 좋습니다.",
+      "reference": "今天天氣很好。"
+    },
+    {
+      "id": "ko-02",
+      "category": "daily",
+      "source": "잠시 기다려 주세요.",
+      "reference": "請稍等一下。"
+    },
+    {
+      "id": "ko-03",
+      "category": "daily",
+      "source": "지금 시작할게요.",
+      "reference": "現在要開始囉。"
+    },
+    {
+      "id": "ko-04",
+      "category": "daily",
+      "source": "무슨 말인지 잘 모르겠어요.",
+      "reference": "我不太懂是什麼意思。"
+    },
+    {
+      "id": "ko-05",
+      "category": "negative",
+      "source": "이거 지우지 마세요.",
+      "reference": "請不要把這個刪掉。"
+    },
+    {
+      "id": "ko-06",
+      "category": "time",
+      "source": "저희는 내일 다시 만나요.",
+      "reference": "我們明天再見。"
+    },
+    {
+      "id": "ko-07",
+      "category": "past",
+      "source": "정말 재미있었어요.",
+      "reference": "真的很好玩。"
+    },
+    {
+      "id": "ko-08",
+      "category": "question",
+      "source": "다 같이 사진 찍을까요?",
+      "reference": "大家一起拍張照好嗎？"
+    },
+    {
+      "id": "ko-09",
+      "category": "daily",
+      "source": "물 좀 마셔도 돼요?",
+      "reference": "我可以喝點水嗎？"
+    },
+    {
+      "id": "ko-10",
+      "category": "daily",
+      "source": "소리가 너무 작아요.",
+      "reference": "聲音太小了。"
+    },
+    {
+      "id": "ko-11",
+      "category": "daily",
+      "source": "조금 더 크게 말해 주세요.",
+      "reference": "請再說大聲一點。"
+    },
+    {
+      "id": "ko-12",
+      "category": "daily",
+      "source": "화면이 잘 안 보여요.",
+      "reference": "畫面看不太清楚。"
+    },
+    {
+      "id": "ko-13",
+      "category": "negative",
+      "source": "오늘은 안 가요.",
+      "reference": "今天不去。"
+    },
+    {
+      "id": "ko-14",
+      "category": "negative",
+      "source": "안 가는 게 아니라 못 가는 거예요.",
+      "reference": "不是不去，是沒辦法去。"
+    },
+    {
+      "id": "ko-15",
+      "category": "negative",
+      "source": "아직 끝난 게 아니에요.",
+      "reference": "還沒結束。"
+    },
+    {
+      "id": "ko-16",
+      "category": "negative",
+      "source": "그런 뜻으로 말한 게 아니에요.",
+      "reference": "我說的不是那個意思。"
+    },
+    {
+      "id": "ko-17",
+      "category": "negative",
+      "source": "아무것도 누르지 마세요.",
+      "reference": "請什麼都不要按。"
+    },
+    {
+      "id": "ko-18",
+      "category": "negative",
+      "source": "잊어버리지 않게 메모해 둘게요.",
+      "reference": "我會記下來，免得忘記。"
+    },
+    {
+      "id": "ko-19",
+      "category": "negative",
+      "source": "이건 제 것이 아니에요.",
+      "reference": "這個不是我的。"
+    },
+    {
+      "id": "ko-20",
+      "category": "negative",
+      "source": "한 번도 가 본 적이 없어요.",
+      "reference": "我一次都沒去過。"
+    },
+    {
+      "id": "ko-21",
+      "category": "number",
+      "source": "세 명이 먼저 들어갔어요.",
+      "reference": "有三個人先進去了。"
+    },
+    {
+      "id": "ko-22",
+      "category": "number",
+      "source": "열다섯 분 뒤에 시작해요.",
+      "reference": "十五分鐘後開始。"
+    },
+    {
+      "id": "ko-23",
+      "category": "number",
+      "source": "두 개 말고 세 개 주세요.",
+      "reference": "請給我三個，不是兩個。"
+    },
+    {
+      "id": "ko-24",
+      "category": "number",
+      "source": "가격은 만 이천 원이에요.",
+      "reference": "價格是一萬兩千韓元。"
+    },
+    {
+      "id": "ko-25",
+      "category": "number",
+      "source": "일곱 시 반까지 와 주세요.",
+      "reference": "請在七點半以前過來。"
+    },
+    {
+      "id": "ko-26",
+      "category": "number",
+      "source": "두 번째 문장을 다시 읽어 주세요.",
+      "reference": "請再念一次第二句。"
+    },
+    {
+      "id": "ko-27",
+      "category": "number",
+      "source": "오늘은 십이월 삼십일이에요.",
+      "reference": "今天是十二月三十日。"
+    },
+    {
+      "id": "ko-28",
+      "category": "number",
+      "source": "삼십 초만 기다려 주세요.",
+      "reference": "請等三十秒。"
+    },
+    {
+      "id": "ko-29",
+      "category": "name",
+      "source": "지우가 먼저 이야기했어요.",
+      "reference": "是 Jiwoo 先說的。"
+    },
+    {
+      "id": "ko-30",
+      "category": "name",
+      "source": "해원이는 지금 쉬고 있어요.",
+      "reference": "Haewon 現在在休息。"
+    },
+    {
+      "id": "ko-31",
+      "category": "name",
+      "source": "설윤이랑 같이 갈 거예요.",
+      "reference": "我要跟 Sullyoon 一起去。"
+    },
+    {
+      "id": "ko-32",
+      "category": "name",
+      "source": "릴리의 목소리가 잘 들려요.",
+      "reference": "Lily 的聲音聽得很清楚。"
+    },
+    {
+      "id": "ko-33",
+      "category": "name",
+      "source": "배이가 사진을 찍었어요.",
+      "reference": "是 Bae 拍的照片。"
+    },
+    {
+      "id": "ko-34",
+      "category": "name",
+      "source": "규진에게 물어볼게요.",
+      "reference": "我會問 Kyujin。"
+    },
+    {
+      "id": "ko-35",
+      "category": "name",
+      "source": "엔믹스 무대가 곧 시작돼요.",
+      "reference": "NMIXX 的舞台表演馬上開始。"
+    },
+    {
+      "id": "ko-36",
+      "category": "negative",
+      "source": "이 글자는 지우지 말고 그대로 두세요.",
+      "reference": "請不要刪掉這個字，就保持原樣。"
+    },
+    {
+      "id": "ko-37",
+      "category": "ending",
+      "source": "비가 오면 집에 있을 거예요.",
+      "reference": "如果下雨，我就會待在家。"
+    },
+    {
+      "id": "ko-38",
+      "category": "ending",
+      "source": "비가 와도 갈 거예요.",
+      "reference": "就算下雨，我也會去。"
+    },
+    {
+      "id": "ko-39",
+      "category": "ending",
+      "source": "배가 고파서 먼저 먹었어요.",
+      "reference": "因為肚子餓，所以先吃了。"
+    },
+    {
+      "id": "ko-40",
+      "category": "ending",
+      "source": "배가 고픈데 아직 못 먹었어요.",
+      "reference": "肚子很餓，可是還沒吃到東西。"
+    },
+    {
+      "id": "ko-41",
+      "category": "ending",
+      "source": "맛있을 줄 알았는데 생각보다 매워요.",
+      "reference": "本來以為會很好吃，沒想到比想像中辣。"
+    },
+    {
+      "id": "ko-42",
+      "category": "ending",
+      "source": "시간이 없으니까 바로 출발하죠.",
+      "reference": "因為沒時間了，我們直接出發吧。"
+    },
+    {
+      "id": "ko-43",
+      "category": "ending",
+      "source": "다 보고 나서 이야기해요.",
+      "reference": "全部看完之後再聊。"
+    },
+    {
+      "id": "ko-44",
+      "category": "ending",
+      "source": "준비가 되면 알려 주세요.",
+      "reference": "準備好了請告訴我。"
+    },
+    {
+      "id": "ko-45",
+      "category": "colloquial",
+      "source": "진짜요? 저도 몰랐어요.",
+      "reference": "真的嗎？我也不知道。"
+    },
+    {
+      "id": "ko-46",
+      "category": "colloquial",
+      "source": "괜찮아, 천천히 해도 돼.",
+      "reference": "沒關係，慢慢來就好。"
+    },
+    {
+      "id": "ko-47",
+      "category": "colloquial",
+      "source": "그거 완전 웃기지 않아?",
+      "reference": "那個不是超好笑的嗎？"
+    },
+    {
+      "id": "ko-48",
+      "category": "colloquial",
+      "source": "아 맞다, 아까 뭐라고 했지?",
+      "reference": "啊對了，剛剛說了什麼來著？"
+    },
+    {
+      "id": "ko-49",
+      "category": "colloquial",
+      "source": "어떡해, 벌써 시간이 이렇게 됐네.",
+      "reference": "怎麼辦，已經這麼晚了。"
+    },
+    {
+      "id": "ko-50",
+      "category": "colloquial",
+      "source": "잠깐만, 나 아직 준비 안 됐어.",
+      "reference": "等一下，我還沒準備好。"
+    },
+    {
+      "id": "ko-51",
+      "category": "question",
+      "source": "지금 누구 차례예요?",
+      "reference": "現在輪到誰？"
+    },
+    {
+      "id": "ko-52",
+      "category": "question",
+      "source": "이쪽으로 가는 게 맞아요?",
+      "reference": "是要往這邊走嗎？"
+    },
+    {
+      "id": "ko-53",
+      "category": "question",
+      "source": "왜 갑자기 조용해졌어요?",
+      "reference": "怎麼突然安靜下來了？"
+    },
+    {
+      "id": "ko-54",
+      "category": "question",
+      "source": "어떤 색이 더 마음에 들어요?",
+      "reference": "你比較喜歡哪個顏色？"
+    },
+    {
+      "id": "ko-55",
+      "category": "long",
+      "source": "오늘은 시간이 조금 부족해서 질문을 두 개만 받고 나머지는 다음 방송에서 답할게요.",
+      "reference": "今天時間有點不夠，只回答兩個問題，其餘的下次直播再回答。"
+    },
+    {
+      "id": "ko-56",
+      "category": "long",
+      "source": "처음에는 어려울 줄 알았는데 친구가 천천히 설명해 줘서 이제는 혼자서도 할 수 있어요.",
+      "reference": "一開始以為會很難，不過朋友慢慢說明後，現在自己也能做了。"
+    },
+    {
+      "id": "ko-57",
+      "category": "long",
+      "source": "아까 말한 장소가 아니라 역 앞에 있는 작은 카페에서 여섯 시에 만나기로 했어요.",
+      "reference": "我們約好六點在車站前的小咖啡廳見面，不是剛剛說的地方。"
+    },
+    {
+      "id": "ko-58",
+      "category": "long",
+      "source": "지금 바로 결과를 보여 드리고 싶지만 확인이 끝나기 전에는 정확하다고 말씀드릴 수 없어요.",
+      "reference": "雖然想馬上把結果給大家看，但確認完以前還不能說是正確的。"
+    },
+    {
+      "id": "ko-59",
+      "category": "short",
+      "source": "맞아요.",
+      "reference": "沒錯。"
+    },
+    {
+      "id": "ko-60",
+      "category": "short",
+      "source": "아니요.",
+      "reference": "不是。"
+    },
+    {
+      "id": "ko-61",
+      "category": "short",
+      "source": "정말요?",
+      "reference": "真的嗎？"
+    },
+    {
+      "id": "ko-62",
+      "category": "short",
+      "source": "다시요.",
+      "reference": "請再來一次。"
+    },
+    {
+      "id": "ko-63",
+      "category": "context",
+      "source": "어제는 못 갔어요. 오늘은 꼭 갈게요.",
+      "reference": "昨天沒能去，今天一定會去。"
+    },
+    {
+      "id": "ko-64",
+      "category": "context",
+      "source": "저는 커피를 주문했어요. 동생은 차를 골랐고요.",
+      "reference": "我點了咖啡，弟弟或妹妹則選了茶。"
+    }
+  ]
+}

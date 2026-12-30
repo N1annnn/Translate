@@ -51,6 +51,49 @@ impl ModelManager {
         }
         Ok((self.runtime_for(backend,progress)?,self.speech_model(model,progress)?))
     }
+    /// 明確同意官方自訂授權後才下載直譯權重；來源固定 revision 並核對官方 LFS 雜湊。
+    pub fn direct_translation(&self,backend:&str,license_accepted:bool,progress:&dyn Fn(String))->Result<(PathBuf,PathBuf),String>{
+        if !license_accepted{return Err("請先確認 HY-MT 模型授權與使用地區".into());}
+        if !cfg!(all(target_os="windows",target_arch="x86_64")){return Err("此直譯引擎安裝選項只提供 Windows x64".into());}
+        let server=self.direct_runtime(backend,progress)?;
+        let directory=self.directory.join("hy-mt1.5-1.8b");fs::create_dir_all(&directory).map_err(|e|e.to_string())?;
+        let url=format!("https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/{}/{}",crate::direct::MODEL_REVISION,crate::direct::MODEL_NAME);
+        let model=directory.join(crate::direct::MODEL_NAME);self.checked(&url,&model,crate::direct::MODEL_SHA256,progress)?;
+        let license_url=format!("https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/{}/License.txt",crate::direct::MODEL_REVISION);
+        let license_path=directory.join("License.txt");
+        if !license_path.is_file(){
+            let mut response=self.client.get(&license_url).send().and_then(|r|r.error_for_status()).map_err(|e|e.without_url().to_string())?;
+            let mut bytes=Vec::new();response.by_ref().take(100_001).read_to_end(&mut bytes).map_err(|_|"模型授權文件下載失敗")?;
+            if bytes.len()>100_000 || !bytes.starts_with(b"TENCENT HY COMMUNITY LICENSE"){return Err("模型授權文件格式無效".into());}
+            fs::write(&license_path,bytes).map_err(|e|e.to_string())?;
+        }
+        fs::write(directory.join("source.json"),serde_json::to_vec_pretty(&serde_json::json!({"repository":"tencent/HY-MT1.5-1.8B-GGUF","revision":crate::direct::MODEL_REVISION,"url":url,"sha256":crate::direct::MODEL_SHA256,"license":"Tencent HY Community License","licenseUrl":license_url,"licenseLocalSha256":Self::hash(&license_path)?,"territoryAcknowledgedByUser":true})).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        Ok((server,model))
+    }
+    /// CPU 與 CUDA 都來自固定官方 llama.cpp；CUDA 安裝同時準備 CPU 備援，但不更新驅動。
+    fn direct_runtime(&self,backend:&str,progress:&dyn Fn(String))->Result<PathBuf,String>{
+        let assets:Vec<(&str,&str)>=match backend{
+            "cpu"=>vec![("llama-b13810-bin-win-cpu-x64.zip","569042e4175c4c478a426aed1d6493c658fe41ae4217b60791125d998faa8e88")],
+            "cuda"=>{self.direct_runtime("cpu",progress)?;vec![("llama-b13810-bin-win-cuda-12.4-x64.zip","a86ca76b4547d140fbd43d5410149126d15260302edc144d4f76548700269f32"),("cudart-llama-bin-win-cuda-12.4-x64.zip","8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6")]},
+            _=>return Err("不支援的直譯引擎".into())};
+        let target=self.directory.join(format!("translation-runtime-{}-{backend}",crate::direct::RUNTIME_VERSION));fs::create_dir_all(&target).map_err(|e|e.to_string())?;
+        let mut server=None;let mut sources=Vec::new();
+        for (asset,hash) in assets{
+            let url=format!("https://github.com/ggml-org/llama.cpp/releases/download/{}/{asset}",crate::direct::RUNTIME_VERSION);
+            let archive=self.directory.join(asset);self.checked(&url,&archive,hash,progress)?;
+            let mut zip=zip::ZipArchive::new(File::open(archive).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+            for n in 0..zip.len(){let mut entry=zip.by_index(n).map_err(|e|e.to_string())?;let relative=entry.enclosed_name().ok_or("直譯引擎 ZIP 路徑越界")?.to_path_buf();let output=target.join(&relative);
+                if entry.is_dir(){fs::create_dir_all(&output).map_err(|e|e.to_string())?;continue;}
+                fs::create_dir_all(output.parent().ok_or("直譯引擎路徑無效")?).map_err(|e|e.to_string())?;
+                std::io::copy(&mut entry,&mut File::create(&output).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                if relative.file_name().is_some_and(|n|n=="llama-server.exe"){server=Some(output);}
+            }sources.push(serde_json::json!({"asset":asset,"url":url,"sha256":hash}));
+        }
+        let license_url=format!("https://raw.githubusercontent.com/ggml-org/llama.cpp/{}/LICENSE",crate::direct::RUNTIME_VERSION);
+        if !target.join("LICENSE").is_file(){let bytes=self.client.get(&license_url).send().and_then(|r|r.error_for_status()).and_then(|r|r.bytes()).map_err(|e|e.without_url().to_string())?;if bytes.len()>100_000{return Err("引擎授權文件過大".into());}fs::write(target.join("LICENSE"),bytes).map_err(|e|e.to_string())?;}
+        fs::write(target.join("source.json"),serde_json::to_vec_pretty(&serde_json::json!({"version":crate::direct::RUNTIME_VERSION,"backend":backend,"license":"MIT","licenseUrl":license_url,"sources":sources})).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        server.ok_or_else(||"官方直譯引擎缺少 llama-server.exe".into())
+    }
     /// CUDA 封裝由官方提供，下載、解壓與 SHA-256 驗證都在專案資料目錄完成。
     pub fn runtime_for(&self,backend:&str,progress:&dyn Fn(String))->Result<PathBuf,String>{
         if !cfg!(all(target_os="windows",target_arch="x86_64")) { return Err("此下載選項僅適用 Windows x64；iOS 不執行外部 EXE".into()); }

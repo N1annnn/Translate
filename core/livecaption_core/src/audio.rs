@@ -4,6 +4,7 @@ use std::{collections::VecDeque, time::Instant};
 /// 標準音訊片段：16kHz、單聲道 float PCM，序號在工作階段內遞增。
 pub struct Segment {
     pub sequence: u64,
+    pub partial: bool,
     pub start_seconds: f64,
     pub end_seconds: f64,
     pub samples: Vec<f32>,
@@ -13,13 +14,13 @@ pub struct Segment {
 /// 能量式前置篩選與有界分段；不是神經 VAD，不宣稱能排除所有音樂。
 pub struct Segmenter {
     settings: Settings, buffer: Vec<f32>, preroll: VecDeque<f32>,
-    offset: u64, start: u64, sequence: u64, silence: usize, active: bool,
+    offset: u64, start: u64, sequence: u64, silence: usize, active: bool, last_preview: u64,
 }
 
 impl Segmenter {
     /// 建立工作階段專用分段器，預配置固定上限附近的緩衝。
     pub fn new(settings: Settings) -> Self {
-        Self { settings, buffer: Vec::with_capacity(320_320), preroll: VecDeque::new(), offset: 0, start: 0, sequence: 0, silence: 0, active: false }
+        Self { settings, buffer: Vec::with_capacity(320_320), preroll: VecDeque::new(), offset: 0, start: 0, sequence: 0, silence: 0, active: false, last_preview:0 }
     }
 
     /// 每次最多保留一段音訊及 200ms 前導，靜音不送模型。
@@ -30,6 +31,7 @@ impl Segmenter {
             let voiced = rms >= self.settings.voice_threshold;
             if !self.active && voiced {
                 self.active = true;
+                self.last_preview=self.offset;
                 self.start = self.offset.saturating_sub(self.preroll.len() as u64);
                 self.buffer.extend(self.preroll.drain(..));
             }
@@ -44,10 +46,16 @@ impl Segmenter {
             if !self.active { continue; }
             let maximum = self.buffer.len() >= (16000.0 * self.settings.segment_seconds) as usize;
             let pause = self.silence >= (16000.0 * self.settings.silence_seconds) as usize;
-            if !maximum && !pause { continue; }
+            if !maximum && !pause {
+                if self.settings.speech_realtime && self.settings.translation_provider=="local" && self.settings.local_translation_engine=="hy" && self.offset-self.last_preview>=5120 && self.buffer.len()>=4800{
+                    self.last_preview=self.offset;
+                    output.push(Segment{sequence:self.sequence+1,partial:true,start_seconds:self.start as f64/16000.0,end_seconds:self.offset as f64/16000.0,samples:self.buffer.clone(),captured_at:Instant::now()});
+                }
+                continue;
+            }
             if self.buffer.len() >= 4000 {
                 self.sequence += 1;
-                output.push(Segment { sequence: self.sequence, start_seconds: self.start as f64 / 16000.0,
+                output.push(Segment { sequence: self.sequence, partial:false, start_seconds: self.start as f64 / 16000.0,
                     end_seconds: self.offset as f64 / 16000.0, samples: self.buffer.clone(), captured_at: Instant::now() });
             }
             if maximum && !pause {
@@ -55,6 +63,7 @@ impl Segmenter {
                 self.buffer.drain(..self.buffer.len() - keep);
                 self.start = self.offset - keep as u64;
             } else { self.buffer.clear(); self.active = false; self.silence = 0; }
+            self.last_preview=self.offset;
         }
         output
     }

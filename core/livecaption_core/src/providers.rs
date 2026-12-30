@@ -13,22 +13,41 @@ impl Processes {
     /// 新工作階段建立自己的行程集合。
     pub fn new()->Self {Self{children:Arc::new(Mutex::new(Vec::new())),stopped:Arc::new(AtomicBool::new(false))}}
     /// 註冊之後由停止操作與析構保證釋放。
-    fn add(&self,mut child:Child)->Arc<Mutex<Child>> {
+    pub(crate) fn add(&self,mut child:Child)->Arc<Mutex<Child>> {
         let mut children=self.children.lock().unwrap();
         if self.stopped.load(Ordering::Relaxed) {let _=child.kill();let _=child.wait();}
         let child=Arc::new(Mutex::new(child));children.push(child.clone());child
     }
     /// 中止本工作階段的推論，解除 HTTP 與 stdin 等待。
     pub fn stop(&self) {self.stopped.store(true,Ordering::Relaxed);for child in self.children.lock().unwrap().iter() {if let Ok(mut child)=child.lock() {let _=child.kill(); let _=child.wait();}}}
+    pub(crate) fn cancelled(&self)->bool{self.stopped.load(Ordering::Acquire)}
 }
 
 /// 常駐本機 whisper.cpp；音訊只送到 127.0.0.1。
-pub struct Whisper { client:Client, endpoint:String, child:Arc<Mutex<Child>>, diagnostics:Diagnostics }
+pub struct Whisper { client:Client, endpoint:String, child:Arc<Mutex<Child>>, diagnostics:Diagnostics, realtime:bool }
 
 /// 啟動未成功也要清掉本次子行程，讓自動 CPU 備援不留下失敗的 CUDA 引擎。
 struct PendingSpeech {child:Arc<Mutex<Child>>,ready:bool}
 impl Drop for PendingSpeech {
     fn drop(&mut self){if !self.ready {if let Ok(mut child)=self.child.lock(){let _=child.kill();let _=child.wait();}}}
+}
+
+/// v1.9.2 官方 HTTP 參數；短音訊採較小聲學視窗，長音訊保留完整視窗以免截斷。
+pub fn speech_request_parameters(settings:&Settings,sample_count:usize,language:&str)->Vec<(&'static str,String)>{
+    let realtime=settings.speech_realtime;
+    let required=sample_count.saturating_add(319)/320+32;
+    // 128／256 在韓文實測出現反覆解碼；至少保留 512（約 10 秒聲學位置）。
+    let audio_ctx=if realtime && required<=1024 {required.div_ceil(256).max(2)*256}else{0};
+    vec![("response_format","verbose_json".into()),("language",language.into()),("temperature","0".into()),
+        ("temperature_inc",if realtime{"0"}else{"0.2"}.into()),("best_of",if realtime{"1"}else{"2"}.into()),
+        ("beam_size",if realtime{"1"}else{"-1"}.into()),("audio_ctx",audio_ctx.to_string()),
+        ("max_context","0".into()),("no_timestamps","false".into()),("suppress_nst","true".into()),("translate","false".into())]
+}
+
+/// 不把解碼失控的長回應送進翻譯；這是輸入上限，不是辨識正確率判定。
+pub fn speech_text_usable(text:&str,sample_count:usize)->bool{
+    let length=text.chars().count();
+    length<=512 && length<=(sample_count as f64/16000.0*40.0).ceil() as usize+80
 }
 impl Whisper {
     /// 驗證實際檔案並載入一次模型，CPU 版本不需要 NVIDIA 或 NPU。
@@ -38,7 +57,7 @@ impl Whisper {
         if settings.local_model_path.is_empty() || !model.is_file() {return Err("請先下載本機辨識模型".into());}
         let probe=TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?; let port=probe.local_addr().map_err(|e| e.to_string())?.port(); drop(probe);
         let mut command=Command::new(&server);
-        command.args(["--host","127.0.0.1","--port",&port.to_string(),"--model"]).arg(model).args(["--language","auto"])
+        command.args(["--host","127.0.0.1","--port",&port.to_string(),"--model"]).arg(model).args(["--language",&settings.source_language])
             .args(["--threads", &settings.inference_threads().to_string()])
             .current_dir(server.parent().ok_or("引擎位置無效")?).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         hide(&mut command);
@@ -55,7 +74,7 @@ impl Whisper {
             if TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse().unwrap(),Duration::from_millis(100)).is_ok() {
                 diagnostics.event("speech","ready",None,None);
                 let client=Client::builder().no_proxy().connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs_f64(settings.speech_timeout_seconds)).build().map_err(|e|e.to_string())?;
-                pending.ready=true;return Ok(Self{client,endpoint:format!("http://127.0.0.1:{port}/inference"),child,diagnostics});
+                pending.ready=true;return Ok(Self{client,endpoint:format!("http://127.0.0.1:{port}/inference"),child,diagnostics,realtime:settings.speech_realtime});
             }
             thread::sleep(Duration::from_millis(100));
         }
@@ -67,8 +86,9 @@ impl Whisper {
             self.diagnostics.event("speech","process_exited",exit.code(),None);
             return Err(format!("本機辨識引擎已結束（退出碼 {:?}），可停止後重新開始",exit.code()));
         }
-        let form=multipart::Form::new().part("file",multipart::Part::bytes(encode_wav(samples)).file_name("segment.wav").mime_str("audio/wav").map_err(|e|e.to_string())?)
-            .text("response_format","verbose_json").text("language",language.to_string()).text("temperature","0");
+        let mut form=multipart::Form::new().part("file",multipart::Part::bytes(encode_wav(samples)).file_name("segment.wav").mime_str("audio/wav").map_err(|e|e.to_string())?);
+        let mut request_settings=Settings::default();request_settings.speech_realtime=self.realtime;
+        for (key,value) in speech_request_parameters(&request_settings,samples.len(),language){form=form.text(key,value);}
         let clock=Instant::now();
         let response=self.client.post(&self.endpoint).multipart(form).send().and_then(|r|r.error_for_status()).map_err(|e| {
             self.diagnostics.event("speech",if e.is_timeout(){"timeout"}else{"request_failed"},None,None);
@@ -164,6 +184,29 @@ impl Drop for Translator {
     }
 }
 
+/// 保留 Argos 快速模式與可逐字回呼的白話直譯，統一由工作階段管理生命週期。
+pub enum LocalTranslator{Argos(Translator),Hy(crate::direct::DirectTranslator)}
+impl LocalTranslator{
+    pub fn start(settings:&Settings,root:&Path,processes:&Processes)->Result<Self,String>{
+        if settings.local_translation_engine!="hy" {return Ok(Self::Argos(Translator::start(settings,root,processes)?));}
+        match crate::direct::DirectTranslator::start(settings,root,processes){
+            Ok(t)=>Ok(Self::Hy(t)),
+            Err(error) if settings.hy_backend=="cuda" && settings.translation_device=="auto" && !processes.cancelled()=>{
+                let mut fallback=settings.clone();
+                let folder=Settings::resolve(root,&settings.hy_server_path);
+                let (server,_,backend)=crate::direct::find_existing(folder.parent().unwrap_or(root)).ok_or_else(||format!("{error}；找不到 CPU 直譯備援"))?;
+                if backend!="cpu" {return Err(format!("{error}；CPU 直譯備援未安裝"));}
+                fallback.hy_server_path=server.to_string_lossy().into();fallback.hy_backend="cpu".into();fallback.translation_device="cpu".into();
+                let mut translator=crate::direct::DirectTranslator::start(&fallback,root,processes)?;translator.device="cpu（CUDA 啟動失敗，使用備援）".into();Ok(Self::Hy(translator))
+            },
+            Err(error)=>Err(error),
+        }
+    }
+    pub fn device(&self)->String{match self{Self::Argos(t)=>t.device.clone(),Self::Hy(t)=>t.device.clone()}}
+    pub fn model_name(&self)->&'static str{match self{Self::Argos(_)=>"Argos + OpenCC（韓文經英文）",Self::Hy(_)=>"HY-MT1.5-1.8B Q4_K_M（直譯）"}}
+    pub fn translate(&mut self,source:&str,language:&str,glossary:&[Term],commit:bool,partial:&mut dyn FnMut(&str))->Result<String,String>{match self{Self::Argos(t)=>t.translate(source,language,glossary),Self::Hy(t)=>t.translate(source,language,glossary,commit,partial)}}
+}
+
 /// 配置回應記憶體之前先限制行長，非預期多行不讓讀取執行緒卡在 send。
 fn read_lines(mut reader:impl BufRead,sender:SyncSender<Result<String,String>>){
     loop {
@@ -244,7 +287,7 @@ pub fn speech_smoke(settings:&Settings,root:&Path,path:&Path)->Result<Value,Stri
         let whisper=Whisper::start(settings,root,&processes)?;
         let (text,language)=whisper.recognize(&samples,"auto")?;
         if text.is_empty() {return Err("辨識結果為空".into());}
-        let translation=if settings.translation_provider=="local" {Translator::start(settings,root,&processes)?.translate(&text,&language,&[])?} else {text.clone()};
+        let translation=if settings.translation_provider=="local" {LocalTranslator::start(settings,root,&processes)?.translate(&text,&language,&[],true,&mut |_|{})?} else {text.clone()};
         Ok(json!({"source":text,"language":language,"translation":translation,"audioSeconds":samples.len() as f64/16000.0,"elapsedMs":clock.elapsed().as_secs_f64()*1000.0,"paidRequests":false}))
     })(); processes.stop(); result
 }

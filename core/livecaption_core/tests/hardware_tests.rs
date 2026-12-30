@@ -34,6 +34,15 @@ fn cpu_and_rtx_have_different_conservative_profiles() {
 }
 
 #[test]
+fn direct_model_reselects_only_installed_runtime_and_keeps_license(){
+    let root=directory("direct-runtime");installed(&root,"cpu","tiny");
+    for backend in ["cpu","cuda"] {let path=root.join(format!("models/translation-runtime-{}-{backend}",livecaption_core::direct::RUNTIME_VERSION));std::fs::create_dir_all(&path).unwrap();std::fs::write(path.join("llama-server.exe"),b"fixture only").unwrap();}
+    let mut s=Settings{local_translation_engine:"hy".into(),hy_license_accepted:false,..Settings::default()};
+    hardware::apply_automatic(&mut s,&root,&rtx());assert_eq!(s.hy_backend,"cuda");assert_eq!(s.translation_device,"auto");assert_eq!(s.segment_seconds,2.4);assert!(!s.hy_license_accepted);
+    hardware::apply_automatic(&mut s,&root,&cpu());assert_eq!(s.hy_backend,"cpu");assert_eq!(s.translation_device,"cpu");assert!(s.hy_server_path.contains("b13810-cpu"));
+}
+
+#[test]
 fn absent_old_or_inadequate_cuda_stays_on_cpu() {
     let mut h = rtx(); h.cuda_driver_version = None; assert_eq!(h.recommended().backend, "cpu");
     h.cuda_driver_version = Some(12030); assert_eq!(h.recommended().backend, "cpu");

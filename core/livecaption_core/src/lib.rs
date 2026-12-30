@@ -3,6 +3,7 @@ pub mod audio;
 pub mod capture;
 pub mod config;
 pub mod diagnostics;
+pub mod direct;
 pub mod engine;
 pub mod hardware;
 pub mod models;
@@ -50,7 +51,7 @@ impl Backend {
             "capabilities":{"systemAudio":cfg!(target_os="windows"),"microphone":false,"overlay":cfg!(target_os="windows"),"replayKit":false,"pictureInPicture":false,"cloud":false},
             "settings":settings,"live":*self.live.lock().unwrap(),"downloadBusy":*self.download_busy.lock().unwrap(),"dataDirectory":self.root,
             "hardware":self.hardware,"hardwarePlan":*self.hardware_plan.lock().unwrap(),"offlineTranslation":offline_status,
-            "paidRequests":false,"limitations":["前置語音篩選使用能量門檻","離線 Argos 採逐段翻譯，韓日文會經英文轉譯","iOS 原生音訊與 PiP 尚未完成","雲端 Provider 尚未移植至 Rust 版本","硬體建議不是實際速度測量；CUDA 相依性仍需啟動驗證"]}))
+            "paidRequests":false,"limitations":["前置語音篩選使用能量門檻","HY 暫譯可能隨句尾修正；Argos 韓日文經英文轉譯", "尚未驗證真人韓文從發聲到畫面穩定在 1 秒內","iOS 原生音訊與 PiP 尚未完成","雲端 Provider 尚未移植至 Rust 版本","硬體建議不是實際速度測量；CUDA 相依性仍需啟動驗證"]}))
     }
     /// 所有功能命令均有實際後端；不存在的操作直接回傳錯誤。
     fn command(&mut self,request:&Value)->Result<Value,String> {
@@ -64,8 +65,7 @@ impl Backend {
             },
             "linkOffline"=>{
                 self.ensure_idle()?;
-                let paths=offline::find_existing(&PathBuf::from(required(request,"folder")?))?;
-                let mut settings=self.settings.lock().unwrap();paths.save_link(&mut settings,&self.root)?;drop(settings);self.snapshot()
+                let mut settings=self.settings.lock().unwrap();offline::link_existing(&mut settings,&self.root,&PathBuf::from(required(request,"folder")?))?;drop(settings);self.snapshot()
             },
             "overlayShow"=>{if !self.overlay.as_ref().is_some_and(|o|o.exists()){self.overlay=None;self.overlay=Some(native_overlay::Overlay::start(self.root.clone(),self.settings.clone(),self.live.clone())?);}Ok(json!(self.overlay.as_ref().unwrap().info()?))},
             "overlayInfo"=>Ok(json!(self.overlay.as_ref().ok_or("字幕視窗尚未建立")?.info()?)),
@@ -106,6 +106,24 @@ impl Backend {
                 let directory=self.root.join("exports");fs::create_dir_all(&directory).map_err(|e|e.to_string())?;
                 let path=directory.join(format!("LiveCaption-{}.{}",chrono::Local::now().format("%Y%m%d-%H%M%S"),format));
                 fs::write(&path,text::export(&rows,format)?).map_err(|e|e.to_string())?;Ok(json!({"path":path,"count":rows.len()}))
+            },
+            "setupDirectTranslation"=>{
+                self.ensure_idle()?;
+                if request["licenseAccepted"].as_bool()!=Some(true){return Err("請先確認 HY-MT 授權與適用地區；未開始下載".into());}
+                let backend=request["backend"].as_str().unwrap_or("cpu").to_string();
+                if !["cpu","cuda"].contains(&backend.as_str()){return Err("不支援的直譯引擎".into());}
+                *self.download_busy.lock().unwrap()=true;
+                let root=self.root.clone();let settings=self.settings.clone();let live=self.live.clone();let busy=self.download_busy.clone();let hardware=self.hardware.clone();let plan=self.hardware_plan.clone();
+                thread::spawn(move||{
+                    let result=(||{
+                        let manager=models::ModelManager::new(&root.join("models"))?;
+                        let (server,model)=manager.direct_translation(&backend,true,&|message|{live.lock().unwrap().status=message;})?;
+                        let mut settings=settings.lock().unwrap();let mut updated=settings.clone();
+                        updated.hy_server_path=server.to_string_lossy().into();updated.hy_model_path=model.to_string_lossy().into();updated.hy_backend=backend;updated.hy_license_accepted=true;updated.local_translation_engine="hy".into();updated.translation_provider="local".into();
+                        *plan.lock().unwrap()=hardware::apply_automatic(&mut updated,&root,&hardware);updated.validate()?;updated.save(&root)?;*settings=updated;Ok::<(),String>(())
+                    })();
+                    live.lock().unwrap().status=match result{Ok(())=>"白話直譯已準備好；按開始後才載入與擷取".into(),Err(e)=>format!("直譯模型安裝失敗：{e}")};*busy.lock().unwrap()=false;
+                });self.snapshot()
             },
             "setupSpeech"=>{
                 self.ensure_idle()?;
