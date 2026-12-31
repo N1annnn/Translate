@@ -22,7 +22,7 @@ use serde_json::{json,Value};
 use std::{ffi::{CStr,CString,c_char},fs,path::PathBuf,sync::{Arc,Mutex,OnceLock},thread};
 
 /// 全域僅保存單一 App 內容；模型與音訊的工作由有界工作階段管理。
-struct Backend {root:PathBuf,settings:Arc<Mutex<Settings>>,store:store::Store,live:Arc<Mutex<LiveState>>,session:Option<Session>,overlay:Option<native_overlay::Overlay>,download_busy:Arc<Mutex<bool>>,hardware:hardware::HardwareInfo,hardware_plan:Arc<Mutex<hardware::HardwarePlan>>,sync_host:Option<sync::SyncHost>,sync_receiver:Option<sync::SyncReceiver>,received_live:Arc<Mutex<LiveState>>,caption_source:String,sync_addresses:Vec<String>}
+struct Backend {root:PathBuf,settings:Arc<Mutex<Settings>>,store:store::Store,live:Arc<Mutex<LiveState>>,session:Option<Session>,overlay:Option<native_overlay::Overlay>,download_busy:Arc<Mutex<bool>>,hardware:hardware::HardwareInfo,hardware_plan:Arc<Mutex<hardware::HardwarePlan>>,sync_host:Option<sync::SyncHost>,sync_receiver:Option<sync::SyncReceiver>,received_live:Arc<Mutex<LiveState>>,caption_source:String,sync_addresses:Vec<String>,sync_vault:sync::vault::SyncVault,dictionary_inbox:Arc<Mutex<sync::dictionary::DictionaryInbox>>}
 static BACKEND:OnceLock<Mutex<Option<Backend>>>=OnceLock::new();
 
 impl Backend {
@@ -32,7 +32,8 @@ impl Backend {
         fs::create_dir_all(&root).map_err(|e|e.to_string())?;
         let mut settings=Settings::load(&root)?;let store=store::Store::new(&root)?;
         let hardware=hardware::HardwareInfo::detect();let plan=hardware::apply_automatic(&mut settings,&root,&hardware);
-        Ok(Self{root,settings:Arc::new(Mutex::new(settings)),store,live:Arc::new(Mutex::new(LiveState::default())),session:None,overlay:None,download_busy:Arc::new(Mutex::new(false)),hardware,hardware_plan:Arc::new(Mutex::new(plan)),sync_host:None,sync_receiver:None,received_live:Arc::new(Mutex::new(LiveState::default())),caption_source:"local".into(),sync_addresses:sync::local_addresses()})
+        let sync_vault=sync::vault::SyncVault::new(&root);
+        Ok(Self{root,settings:Arc::new(Mutex::new(settings)),store,live:Arc::new(Mutex::new(LiveState::default())),session:None,overlay:None,download_busy:Arc::new(Mutex::new(false)),hardware,hardware_plan:Arc::new(Mutex::new(plan)),sync_host:None,sync_receiver:None,received_live:Arc::new(Mutex::new(LiveState::default())),caption_source:"local".into(),sync_addresses:sync::local_addresses(),sync_vault,dictionary_inbox:Arc::new(Mutex::new(sync::dictionary::DictionaryInbox::default()))})
     }
     /// 硬體與引擎設定僅能在停止且無下載時切換，避免中途改變執行中的模型。
     fn ensure_idle(&self)->Result<(),String>{
@@ -55,6 +56,7 @@ impl Backend {
             "hardware":self.hardware,"hardwarePlan":*self.hardware_plan.lock().unwrap(),"offlineTranslation":offline_status,
             "syncHost":self.sync_host.as_ref().map(|h|h.snapshot()),"syncReceiver":self.sync_receiver.as_ref().map(|r|r.snapshot()),"receivedLive":*self.received_live.lock().unwrap(),"captionSource":self.caption_source,
             "syncAddresses":self.sync_addresses,
+            "pairing":self.sync_vault.snapshot(),"dictionaryInbox":self.dictionary_inbox.lock().unwrap().snapshot(),
             "paidRequests":false,"limitations":["前置語音篩選使用能量門檻","HY 暫譯可能隨句尾修正；Argos 韓日文經英文轉譯", "尚未驗證真人韓文從發聲到畫面穩定在 1 秒內","iOS 原生音訊與 PiP 尚未完成","雲端 Provider 尚未移植至 Rust 版本","硬體建議不是實際速度測量；CUDA 相依性仍需啟動驗證"]}))
     }
     /// 所有功能命令均有實際後端；不存在的操作直接回傳錯誤。
@@ -62,22 +64,51 @@ impl Backend {
         match required(request,"op")? {
             "snapshot"=>self.snapshot(),
             "syncRefreshAddresses"=>{self.sync_addresses=sync::local_addresses();self.snapshot()},
+            "syncRefreshPairing"=>{self.sync_vault.refresh();self.snapshot()},
             "syncHostStart"=>{
                 if self.sync_host.as_ref().is_some_and(|h|h.snapshot().running){return Err("字幕傳送已開啟".into());}
                 if self.sync_receiver.as_ref().is_some_and(|r|r.snapshot().running){return Err("請先停止接收，避免字幕循環轉送".into());}
                 let port=match request.get("port"){Some(value)=>value.as_u64().ok_or("連接埠需為 0～65535 的整數")?,None=>51060};let port=u16::try_from(port).map_err(|_|"連接埠需為 0～65535")?;
-                let host=sync::SyncHost::start(required(request,"address")?,port,self.live.clone())?;if self.caption_source!="local"{self.overlay=None;}self.caption_source="local".into();self.sync_receiver=None;self.sync_host=Some(host);self.snapshot()
+                let vault=if sync::vault::SyncVault::supported(){Some(self.sync_vault.clone())}else{None};
+                let host=sync::SyncHost::start_with_storage(required(request,"address")?,port,self.live.clone(),vault,self.dictionary_inbox.clone())?;if self.caption_source!="local"{self.overlay=None;}self.caption_source="local".into();self.sync_receiver=None;self.sync_host=Some(host);self.snapshot()
             },
             "syncHostStop"=>{self.sync_host=None;self.snapshot()},
             "syncInvitation"=>Ok(json!({"invitation":self.sync_host.as_ref().ok_or("請先開啟字幕傳送")?.invitation()?})),
-            "syncApprove"=>{self.sync_host.as_ref().ok_or("字幕傳送尚未開啟")?.approve(required(request,"id")?,request["allow"].as_bool().ok_or("需要明確的核准或拒絕選擇")?)?;self.snapshot()},
-            "syncRevoke"=>{self.sync_host.as_ref().ok_or("字幕傳送尚未開啟")?.revoke(required(request,"id")?)?;self.snapshot()},
+            "syncApprove"=>{self.sync_host.as_ref().ok_or("字幕傳送尚未開啟")?.approve_remember(required(request,"id")?,request["allow"].as_bool().ok_or("需要明確的核准或拒絕選擇")?,request["remember"].as_bool().unwrap_or(false))?;self.snapshot()},
+            "syncRevoke"=>{let id=required(request,"id")?;if let Some(host)=self.sync_host.as_ref(){host.revoke(id)?;}else{self.sync_vault.revoke(id)?;}self.snapshot()},
+            // 先停止可能仍在保存授權的工作執行緒，再移除，避免斷線同時把來源存回。
+            "syncForget"=>{let id=required(request,"id")?;if self.sync_receiver.as_ref().is_some_and(|r|r.snapshot().fingerprint==id){self.sync_receiver=None;}self.sync_vault.forget(id)?;self.snapshot()},
+            "syncReconnect"=>{
+                if self.session.as_ref().is_some_and(|s|s.running()) || self.sync_host.as_ref().is_some_and(|s|s.snapshot().running){return Err("請先停止本機翻譯與字幕傳送，再切換成接收端".into());}
+                let address=match request.get("address"){Some(v)=>Some(v.as_str().ok_or("位址必須是字串")?),None=>None};
+                let port=match request.get("port"){Some(v)=>Some(u16::try_from(v.as_u64().ok_or("連接埠需為整數")?).map_err(|_|"連接埠無效")?),None=>None};
+                self.sync_receiver=None;let receiver=sync::SyncReceiver::reconnect(self.sync_vault.clone(),required(request,"id")?,address,port,self.received_live.clone(),self.dictionary_inbox.clone())?;
+                self.overlay=None;self.caption_source="remote".into();self.sync_receiver=Some(receiver);self.snapshot()
+            },
             "syncConnect"=>{
                 if self.session.as_ref().is_some_and(|s|s.running()) || self.sync_host.as_ref().is_some_and(|s|s.snapshot().running){return Err("請先停止本機翻譯與字幕傳送，再切換成接收端".into());}
-                self.sync_receiver=None;let receiver=sync::SyncReceiver::start(required(request,"invitation")?,request["name"].as_str().unwrap_or("字幕接收裝置"),self.received_live.clone())?;
+                self.sync_receiver=None;let receiver=sync::SyncReceiver::start_with_storage(required(request,"invitation")?,request["name"].as_str().unwrap_or("字幕接收裝置"),self.received_live.clone(),request["remember"].as_bool().unwrap_or(false),Some(self.sync_vault.clone()),self.dictionary_inbox.clone())?;
                 self.overlay=None;self.caption_source="remote".into();self.sync_receiver=Some(receiver);self.snapshot()
             },
             "syncDisconnect"=>{self.sync_receiver=None;self.snapshot()},
+            "syncDictionarySend"=>{
+                let bundle=sync::dictionary::DictionaryBundle::new(self.store.terms(request["profile"].as_str().unwrap_or(""))?)?;
+                if let Some(host)=self.sync_host.as_ref(){host.send_dictionary(required(request,"peerId")?,bundle)?;}
+                else if let Some(receiver)=self.sync_receiver.as_ref(){receiver.send_dictionary(bundle)?;}else{return Err("請先連線已核准裝置".into());}
+                self.snapshot()
+            },
+            "syncDictionaryPreview"=>{
+                let inbox=self.dictionary_inbox.lock().unwrap();let pending=inbox.pending.as_ref().ok_or("沒有待確認的字典")?;
+                if pending.bundle.id!=required(request,"id")?{return Err("待確認字典已變更，請重新整理".into());}
+                Ok(json!({"id":pending.bundle.id,"sender":pending.sender,"preview":self.store.preview_dictionary(&pending.bundle.entries)?}))
+            },
+            "syncDictionaryApply"=>{
+                let mut inbox=self.dictionary_inbox.lock().unwrap();let pending=inbox.pending.as_ref().ok_or("沒有待確認的字典")?;
+                if pending.bundle.id!=required(request,"id")?{return Err("待確認字典已變更，請重新整理".into());}
+                let result=self.store.merge_dictionary(&pending.bundle.entries,required(request,"policy")?,required(request,"revision")?)?;
+                inbox.pending=None;Ok(json!(result))
+            },
+            "syncDictionaryDiscard"=>{self.dictionary_inbox.lock().unwrap().discard(required(request,"id")?)?;self.snapshot()},
             "shutdown"=>{if let Some(mut session)=self.session.take(){session.stop();}self.sync_host=None;self.sync_receiver=None;self.overlay=None;self.snapshot()},
             "refreshHardware"=>{self.refresh_hardware()?;self.snapshot()},
             "discoverOffline"=>{
@@ -118,7 +149,7 @@ impl Backend {
             "deleteTerm"=>{let term:text::Term=serde_json::from_value(request["term"].clone()).map_err(|e|e.to_string())?;self.store.delete_term(&term)?;Ok(json!(self.store.terms("")?))},
             "importDictionary"=>{
                 let entries:Vec<text::Term>=serde_json::from_value(request["entries"].clone()).map_err(|e|e.to_string())?;if entries.len()>10000{return Err("字典最多 10000 筆".into());}
-                for term in entries {self.store.put_term(&term)?;}Ok(json!(self.store.terms("")?))
+                if !entries.is_empty(){let preview=self.store.preview_dictionary(&entries)?;self.store.merge_dictionary(&entries,"useIncoming",&preview.revision)?;}Ok(json!(self.store.terms("")?))
             },
             "history"=>Ok(json!(self.store.history(request["query"].as_str().unwrap_or(""),request["day"].as_str().unwrap_or(""),request["session"].as_str().unwrap_or(""))?)),
             "deleteSession"=>{self.store.delete_session(required(request,"session")?)?;Ok(json!({"deleted":true}))},

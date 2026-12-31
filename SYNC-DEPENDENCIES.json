@@ -1,5 +1,5 @@
 {
-  "purpose": "Local TLS WebSocket subtitle sync; official crates.io sources. No model downloads or paid services.",
+  "purpose": "Local TLS WebSocket subtitle and manual bidirectional dictionary sync; Windows CurrentUser DPAPI pairing via existing windows-sys. Official crates.io sources; no new model downloads or paid services.",
   "packages": [
     {
       "name": "asn1-rs",

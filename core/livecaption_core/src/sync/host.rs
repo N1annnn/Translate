@@ -1,3 +1,5 @@
+use super::dictionary::{DictionaryBundle, DictionaryInbox, TransferInfo};
+use super::vault::{AuthorizedDevice, SyncVault};
 use super::*;
 use crate::engine::LiveState;
 use chrono::Datelike;
@@ -24,12 +26,14 @@ pub struct PeerInfo {
     pub id: String,
     pub name: String,
     pub connected: bool,
+    pub remembered: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingInfo {
     pub id: String,
     pub name: String,
+    pub remember_requested: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +46,7 @@ pub struct HostSnapshot {
     pub pending: Vec<PendingInfo>,
     pub pairing_expires_at: Option<i64>,
     pub skipped_events: usize,
+    pub dictionary_transfers: HashMap<String, TransferInfo>,
 }
 
 struct Device {
@@ -50,7 +55,8 @@ struct Device {
 }
 struct Pending {
     name: String,
-    decision: SyncSender<Option<(String, String)>>,
+    remember: bool,
+    decision: SyncSender<Option<(String, String, bool)>>,
 }
 struct Connection {
     socket: TcpStream,
@@ -59,6 +65,7 @@ struct Connection {
 }
 struct Peer {
     sender: SyncSender<String>,
+    dictionary: SyncSender<String>,
     floor: Option<(String, u64)>,
     initial_draft: Option<String>,
     joined: Instant,
@@ -71,9 +78,12 @@ struct HostState {
     ticket: Option<(Vec<u8>, Instant, i64)>,
     skipped: usize,
     source: Arc<Mutex<LiveState>>,
+    vault: Option<SyncVault>,
+    inbox: Arc<Mutex<DictionaryInbox>>,
+    transfers: HashMap<String, TransferInfo>,
 }
 
-/// TLS/WSS 傳送服務，明確指定私有位址；憑證、配對碼與 token 不寫磁碟。
+/// TLS/WSS 傳送服務；只有雙方同意才把獨立授權存入 Windows 安全儲存。
 pub struct SyncHost {
     address: String,
     port: u16,
@@ -86,6 +96,21 @@ pub struct SyncHost {
 impl SyncHost {
     /// 只有明確命令呼叫此方法；一般初始化不開啟任何監聽埠。
     pub fn start(address: &str, port: u16, source: Arc<Mutex<LiveState>>) -> Result<Self, String> {
+        Self::start_with_storage(
+            address,
+            port,
+            source,
+            None,
+            Arc::new(Mutex::new(DictionaryInbox::default())),
+        )
+    }
+    pub fn start_with_storage(
+        address: &str,
+        port: u16,
+        source: Arc<Mutex<LiveState>>,
+        vault: Option<SyncVault>,
+        inbox: Arc<Mutex<DictionaryInbox>>,
+    ) -> Result<Self, String> {
         let ip = private_address(address)?;
         let listener =
             TcpListener::bind((ip, port)).map_err(|_| "無法監聽指定的本機／區網位址與連接埠")?;
@@ -107,16 +132,31 @@ impl SyncHost {
         params.not_after =
             rcgen::date_time_ymd(after.year(), after.month() as u8, after.day() as u8);
         params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+        let identity = match &vault {
+            Some(v) => v.identity()?,
+            None => super::vault::new_identity()?,
+        };
+        let root_der = URL_SAFE_NO_PAD
+            .decode(&identity.certificate)
+            .map_err(|_| "配對憑證無效")?;
+        let root_key = zeroize::Zeroizing::new(
+            URL_SAFE_NO_PAD
+                .decode(&identity.key)
+                .map_err(|_| "配對私鑰無效")?,
+        );
+        let root_key = rcgen::KeyPair::try_from(&PrivatePkcs8KeyDer::from(root_key.to_vec()))
+            .map_err(|_| "配對私鑰無效")?;
+        let issuer = rcgen::Issuer::new(super::vault::root_params(identity.created)?, root_key);
         let key = rcgen::KeyPair::generate().map_err(|_| "無法建立工作階段憑證")?;
         let certificate = params
-            .self_signed(&key)
+            .signed_by(&key, &issuer)
             .map_err(|_| "無法簽署工作階段憑證")?;
         let der = certificate.der().clone();
-        let fingerprint = Sha256::digest(der.as_ref())
+        let fingerprint = Sha256::digest(&root_der)
             .iter()
             .map(|b| format!("{b:02X}"))
             .collect();
-        let encoded = URL_SAFE_NO_PAD.encode(der.as_ref());
+        let encoded = identity.certificate.clone();
         let tls = ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::aws_lc_rs::default_provider(),
         ))
@@ -128,14 +168,37 @@ impl SyncHost {
             PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
         )
         .map_err(|_| "無法設定同步憑證")?;
+        let devices = match &vault {
+            Some(v) => v.devices()?,
+            None => vec![],
+        }
+        .into_iter()
+        .map(|d| {
+            (
+                d.id.clone(),
+                Device {
+                    info: PeerInfo {
+                        id: d.id,
+                        name: d.name,
+                        connected: false,
+                        remembered: true,
+                    },
+                    token_hash: d.token_hash,
+                },
+            )
+        })
+        .collect();
         let state = Arc::new(Mutex::new(HostState {
-            devices: HashMap::new(),
+            devices,
             pending: HashMap::new(),
             connections: HashMap::new(),
             peers: HashMap::new(),
             ticket: None,
             skipped: 0,
             source: source.clone(),
+            vault,
+            inbox,
+            transfers: HashMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let shared = state.clone();
@@ -176,6 +239,7 @@ impl SyncHost {
                 .map(|(id, p)| PendingInfo {
                     id: id.clone(),
                     name: p.name.clone(),
+                    remember_requested: p.remember,
                 })
                 .collect(),
             pairing_expires_at: state
@@ -184,6 +248,7 @@ impl SyncHost {
                 .filter(|(_, until, _)| *until > Instant::now())
                 .map(|(_, _, at)| *at),
             skipped_events: state.skipped,
+            dictionary_transfers: state.transfers.clone(),
         }
     }
     /// 一次性邀請五分鐘有效；產生新邀請立即使前一個尚未使用的邀請失效。
@@ -206,20 +271,34 @@ impl SyncHost {
     }
     /// 有效邀請仍須來源端核准；每個裝置使用獨立的高熵工作階段授權。
     pub fn approve(&self, id: &str, allow: bool) -> Result<(), String> {
+        self.approve_remember(id, allow, false)
+    }
+    pub fn approve_remember(&self, id: &str, allow: bool, remember: bool) -> Result<(), String> {
         let mut state = lock(&self.state);
         if !state.pending.contains_key(id) {
             return Err("配對請求已結束或逾時".into());
         }
         if allow && state.devices.len() >= 16 {
-            return Err("本次工作階段最多授權 16 個裝置，請先撤銷未使用裝置".into());
+            return Err("最多授權 16 個裝置，請先撤銷未使用裝置".into());
+        }
+        let remembered = allow && remember && state.pending.get(id).unwrap().remember;
+        if remembered && state.vault.is_none() {
+            return Err("這次傳送未啟用安全儲存，無法永久授權".into());
         }
         let authorization = if allow {
-            Some((random_id(16)?, random_id(32)?))
+            Some((random_id(16)?, random_id(32)?, remembered))
         } else {
             None
         };
+        if let Some((device, token, true)) = &authorization {
+            state.vault.as_ref().unwrap().authorize(AuthorizedDevice {
+                id: device.clone(),
+                name: state.pending.get(id).unwrap().name.clone(),
+                token_hash: digest(token),
+            })?;
+        }
         let pending = state.pending.remove(id).unwrap();
-        if let Some((device, token)) = &authorization {
+        if let Some((device, token, remembered)) = &authorization {
             state.devices.insert(
                 device.clone(),
                 Device {
@@ -227,15 +306,19 @@ impl SyncHost {
                         id: device.clone(),
                         name: pending.name,
                         connected: false,
+                        remembered: *remembered,
                     },
                     token_hash: digest(token),
                 },
             );
         }
-        let issued = authorization.as_ref().map(|(id, _)| id.clone());
+        let issued = authorization.as_ref().map(|(id, _, _)| id.clone());
         if pending.decision.send(authorization).is_err() {
             if let Some(id) = issued {
                 state.devices.remove(&id);
+                if remembered {
+                    state.vault.as_ref().unwrap().revoke(&id)?;
+                }
             }
             return Err("接收裝置已中斷，請重新產生配對邀請".into());
         }
@@ -244,6 +327,13 @@ impl SyncHost {
     /// 撤銷立即使重連授權失效，並關閉該裝置所有連線。
     pub fn revoke(&self, id: &str) -> Result<(), String> {
         let mut state = lock(&self.state);
+        if state.devices.get(id).is_some_and(|d| d.info.remembered) {
+            state
+                .vault
+                .as_ref()
+                .ok_or("永久配對儲存無法使用")?
+                .revoke(id)?;
+        }
         if state.devices.remove(id).is_none() {
             return Err("找不到已授權裝置".into());
         }
@@ -254,6 +344,29 @@ impl SyncHost {
         {
             let _ = connection.socket.shutdown(Shutdown::Both);
         }
+        Ok(())
+    }
+    /// 明確傳送一批字典到一個已連線裝置；與字幕使用獨立的有界佇列。
+    pub fn send_dictionary(&self, device: &str, bundle: DictionaryBundle) -> Result<(), String> {
+        bundle.validate()?;
+        let transfer = TransferInfo {
+            id: bundle.id.clone(),
+            count: bundle.entries.len(),
+            status: "queued".into(),
+        };
+        let text = serde_json::to_string(&ServerMessage::Dictionary { bundle })
+            .map_err(|_| "字典編碼失敗")?;
+        let mut state = lock(&self.state);
+        let peer = state
+            .connections
+            .iter()
+            .find(|(_, c)| c.device.as_deref() == Some(device))
+            .and_then(|(id, _)| state.peers.get(id))
+            .ok_or("裝置尚未連線")?;
+        peer.dictionary
+            .try_send(text)
+            .map_err(|_| "上一批字典還在傳送，請稍後再試")?;
+        state.transfers.insert(device.into(), transfer);
         Ok(())
     }
     /// 關閉本服務自己的 socket 後再 join，不影響其他應用程式。
@@ -433,7 +546,7 @@ fn broadcast(state: &Arc<Mutex<HostState>>, observed: Instant, event: ServerMess
     let Ok(text) = serde_json::to_string(&event) else {
         return;
     };
-    if text.len() > MAX_MESSAGE {
+    if text.len() > MAX_CAPTION_MESSAGE {
         lock(state).skipped += 1;
         return;
     }
@@ -526,6 +639,7 @@ fn handle(
             version,
             ticket,
             name,
+            remember,
         } => {
             if version != PROTOCOL_VERSION
                 || name.trim().is_empty()
@@ -548,6 +662,7 @@ fn handle(
                     id.into(),
                     Pending {
                         name: name.trim().into(),
+                        remember,
                         decision: sender,
                     },
                 );
@@ -592,7 +707,24 @@ fn handle(
             id: device,
             token,
         } => {
-            let state = lock(state);
+            let mut state = lock(state);
+            // 每次重連重新確認磁碟授權，另一個程式撤銷的永久授權也不能恢復。
+            if state
+                .devices
+                .get(&device)
+                .is_some_and(|d| d.info.remembered)
+            {
+                let valid = state
+                    .vault
+                    .as_ref()
+                    .ok_or("永久授權無效")?
+                    .devices()?
+                    .iter()
+                    .any(|d| d.id == device && matches(&d.token_hash, &token));
+                if !valid {
+                    state.devices.remove(&device);
+                }
+            }
             if version != PROTOCOL_VERSION
                 || !state
                     .devices
@@ -607,10 +739,15 @@ fn handle(
                 ));
                 return Ok(());
             }
-            Some((device, String::new()))
+            let remembered = state
+                .devices
+                .get(&device)
+                .is_some_and(|d| d.info.remembered);
+            Some((device, String::new(), remembered))
         }
+        _ => return Err("必須先完成配對授權".into()),
     };
-    let Some((device, token)) = authorization else {
+    let Some((device, token, remembered)) = authorization else {
         let _ = ws.send(Message::Text(
             serde_json::to_string(&ServerMessage::Denied)
                 .unwrap()
@@ -619,6 +756,7 @@ fn handle(
         return Ok(());
     };
     let (sender, receiver) = sync_channel(32);
+    let (dictionary_sender, dictionary_receiver) = sync_channel(1);
     let source = lock(state).source.clone();
     let (floor, initial_draft, joined) = {
         let source = lock(&source);
@@ -647,6 +785,7 @@ fn handle(
             id.into(),
             Peer {
                 sender,
+                dictionary: dictionary_sender,
                 floor,
                 initial_draft,
                 joined,
@@ -656,7 +795,11 @@ fn handle(
     let ready = if token.is_empty() {
         ServerMessage::Ready
     } else {
-        ServerMessage::Paired { id: device, token }
+        ServerMessage::Paired {
+            id: device.clone(),
+            token,
+            remembered,
+        }
     };
     ws.send(Message::Text(serde_json::to_string(&ready).unwrap().into()))
         .map_err(|_| "連線")?;
@@ -670,6 +813,10 @@ fn handle(
         for text in receiver.try_iter() {
             ws.send(Message::Text(text.into())).map_err(|_| "傳送")?;
         }
+        if let Ok(text) = dictionary_receiver.try_recv() {
+            ws.send(Message::Text(text.into()))
+                .map_err(|_| "字典傳送")?;
+        }
         if ping.elapsed() > Duration::from_secs(8) {
             ws.send(Message::Ping(Vec::new().into()))
                 .map_err(|_| "連線")?;
@@ -679,6 +826,50 @@ fn handle(
             Ok(Message::Close(_)) => break,
             Ok(Message::Ping(_) | Message::Pong(_)) => {
                 let _ = ws.flush();
+            }
+            Ok(Message::Text(text)) => {
+                let message: ClientMessage =
+                    serde_json::from_str(&text).map_err(|_| "同步資料無效")?;
+                match message {
+                    ClientMessage::Dictionary { bundle } => {
+                        let transfer = bundle.id.clone();
+                        let (inbox, sender_name) = {
+                            let state = lock(state);
+                            (
+                                state.inbox.clone(),
+                                state
+                                    .devices
+                                    .get(&device)
+                                    .ok_or("授權已撤銷")?
+                                    .info
+                                    .name
+                                    .clone(),
+                            )
+                        };
+                        let status = lock(&inbox).offer(bundle, &sender_name);
+                        let ack = ServerMessage::DictionaryAck {
+                            id: transfer,
+                            status: status.into(),
+                        };
+                        ws.send(Message::Text(
+                            serde_json::to_string(&ack).map_err(|_| "字典回覆")?.into(),
+                        ))
+                        .map_err(|_| "字典回覆")?;
+                    }
+                    ClientMessage::DictionaryAck {
+                        id: transfer,
+                        status,
+                    } if dictionary::valid_ack(&transfer, &status) => {
+                        if let Some(info) = lock(state)
+                            .transfers
+                            .get_mut(&device)
+                            .filter(|t| t.id == transfer)
+                        {
+                            info.status = status;
+                        }
+                    }
+                    _ => return Err("不接受未支援的接收端資料".into()),
+                }
             }
             Ok(_) => return Err("不接受接收端控制或資料上傳".into()),
             Err(ref e) if transient(e) => continue,

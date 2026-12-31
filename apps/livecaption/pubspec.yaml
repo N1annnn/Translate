@@ -1,7 +1,7 @@
 name: livecaption
 description: "免費本機辨識與繁體中文翻譯，共用 Windows / iOS 介面與 Rust 核心。"
 publish_to: 'none'
-version: 0.1.5+6
+version: 0.1.6+7
 
 environment:
   sdk: ^3.14.4

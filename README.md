@@ -1,10 +1,10 @@
 # LiveCaption AI
 
-目前接續原規劃的 **[0.1.5 加密配對與字幕接收](DEVICE-SYNC.md)**；整體待辦見 [PLAN.md](PLAN.md)。韓文白話翻譯、暫譯逐步修訂與 64 筆本機測試見 [0.1.4 實測限制](QUALITY-0.1.4.md)，相關研究見 [研究紀錄](REALTIME-RESEARCH.md)。已安裝卻找不到模型見 [離線環境連結](OFFLINE-LINK.md)。
+目前接續原規劃的 **[0.1.6 Windows 永久配對與雙向字典同步](PERMANENT-SYNC.md)**；整體待辦見 [PLAN.md](PLAN.md)。韓文白話翻譯、暫譯逐步修訂與 64 筆本機測試見 [0.1.4 實測限制](QUALITY-0.1.4.md)，相關研究見 [研究紀錄](REALTIME-RESEARCH.md)。已安裝卻找不到模型見 [離線環境連結](OFFLINE-LINK.md)。
 
 Windows / iOS 共用的即時語音辨識與繁體中文字幕專案。
 
-**0.1.5 為開發版本，裝置同步先在 Windows localhost 驗證；另一台電腦、iOS 與真人韓文 1 秒內端到端尚未完成驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
+**0.1.6 為開發版本，配對與字典同步先在 Windows localhost、DPAPI 與兩個獨立核心程式驗證；另一台電腦、iOS 與真人韓文 1 秒內端到端尚未完成驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
 
 ## 目前進度
 

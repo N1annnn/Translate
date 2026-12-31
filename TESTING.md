@@ -1,6 +1,17 @@
-# 測試狀態（0.1.5）
+# 測試狀態（0.1.6）
 
 以下區分功能、真正本機翻譯、原生 UI 與尚未驗證的硬體，不用測試替身冒充模型品質或音訊測量。
+
+## 0.1.6 永久配對與字典同步
+
+- 最後完整執行 `scripts/test.ps1 -NativeWindows` 通過：58 個不同 Rust 測試（含原生繪圖及子行程故障／取消）、Flutter analyze 無問題、18 個 Flutter 測試、4 個 Python 橋接測試。原始日誌與去重計數：`artifacts/permanent-sync/verification/final/`。早期介面格式檢查未通過，修正多行條件式與格式後才重跑通過，初輪記錄保留在 `verification/first-pass/`。
+- 新增 7 項真正 Windows／localhost 整合測試：DPAPI 保存後重建服務、雙方同意才能保存、撤銷在重建後仍有效、不同來源憑證不取代已保存端點、安全儲存損壞保留、雙向字典與一萬筆傳輸。字典另驗證收到不套用、第二批回報忙碌、保留本機／使用收到內容、重複主鍵及欄位限制、舊預覽拒絕與 SQLite 中途寫入失敗整批回復。
+- `scripts/smoke-sync.py` 以兩個獨立核心程式執行產品命令，真實 TLS/WSS、DPAPI 與 SQLite。第一次核准後雙向傳字典，驗證預覽、捨棄與確認合併；兩個程式退出後以相同測試資料目錄重開，再驗證手動重連、來源程式再次重開後仍拒絕已撤銷授權、移除來源。通過記錄：`artifacts/permanent-sync/process-20261231-104738-e0e9bc5c/summary.json`；沒有擷取音訊、載入模型、寫字幕歷史或付費請求。
+- 新介面測試使用替身，驗證已記住裝置不自動重連、明確按鈕操作、字典預覽不套用、確認後才合併、取消／捨棄、舊預覽錯誤及 420px 窄畫面。這些不冒充真正雙機或模型效能測試。
+- `scripts/build.ps1` Windows Release 建置通過。Release 核心再以兩個獨立程式重跑相同命令流程，配對、雙向字典、退出重開、端點更新、撤銷與移除均通過，核心版本 0.1.6；記錄：`artifacts/permanent-sync/process-20261231-110259-ab8d3d95/summary.json`。這是命令功能驗證，未量測音訊或模型速度。
+- 封裝後以 `scripts/smoke-ui.ps1` 在獨立資料目錄啟動：11 頁、核心 0.1.6、退出碼 0，錯誤陣列為空，音訊擷取／監聽／接收均為 false。原始結果：`artifacts/device-sync/ui-20261231-110939-dce84a78/summary.json`。另以獨立視窗實際檢視主畫面、永久配對、接收欄位、字典同步與關於頁面，確認新版本文字與排版後正常關閉（0）；記錄：`artifacts/permanent-sync/visual-20261231-144314/visual-review.json`。未在視窗中啟動錄音、配對或傳送資料。
+
+操作見 [PERMANENT-SYNC.md](PERMANENT-SYNC.md)。兩台 Windows 真實區網、長時間斷線、iOS Keychain／編譯／簽署／實機仍待驗收；真人韓文語意品質與 1 秒端到端目標不由本輪測試推定通過。
 
 ## 0.1.5 裝置連線
 

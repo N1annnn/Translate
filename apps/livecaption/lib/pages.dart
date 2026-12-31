@@ -212,8 +212,8 @@ class _FeaturePageState extends State<FeaturePage> {
     section('進階功能'), for (final index in [1, 2, 3, 4, 6, 7, 10]) ListTile(contentPadding: EdgeInsets.zero, title: Text(['', '音訊來源', 'AI 模型', '字幕外觀', '專有名詞', '', '效能監控', '使用量統計', '', '', '關於程式'][index]), trailing: const Icon(Icons.chevron_right), onTap: () => widget.onNavigate(index)),
     section('本機資料位置'), SelectableText(c.state['dataDirectory'].toString()), TextButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: c.state['dataDirectory'].toString())), icon: const Icon(Icons.copy), label: const Text('複製資料路徑')),
   ];
-  List<Widget> _about() => [section('LiveCaption AI 0.1.5 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
-    note('版本識別：Flutter／Rust · 加密配對與字幕接收版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
+  List<Widget> _about() => [section('LiveCaption AI 0.1.6 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
+    note('版本識別：Flutter／Rust · 永久配對與字典同步版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
     note('依原 TXT 的跨平台方向開發，目前仍有未完成的驗收項目，並非已通過全部測試的商品發布版。'),
     for (final limitation in c.state['limitations'] as List? ?? []) note('• $limitation'),
     note('隱私：不自動錄音、不自動開啟雲端，也不保存原始音訊。模型下載會連線到官方來源，擷取與模型工作可明確停止。'),

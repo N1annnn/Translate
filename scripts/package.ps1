@@ -16,7 +16,7 @@ foreach ($source in $sources) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
     Copy-Item -LiteralPath $absolute -Destination $destination
 }
-foreach ($doc in @('DEVICE-SYNC.md', 'QUALITY-0.1.4.md', 'REALTIME-RESEARCH.md', 'OFFLINE-LINK.md', 'SYNC-DEPENDENCIES.json')) { Copy-Item -LiteralPath (Join-Path $ProjectRoot $doc) -Destination $target }
+foreach ($doc in @('PERMANENT-SYNC.md', 'TESTING.md', 'DEVICE-SYNC.md', 'QUALITY-0.1.4.md', 'REALTIME-RESEARCH.md', 'OFFLINE-LINK.md', 'SYNC-DEPENDENCIES.json')) { Copy-Item -LiteralPath (Join-Path $ProjectRoot $doc) -Destination $target }
 $notices = & (Join-Path $PSScriptRoot 'collect-licenses.ps1')
 Copy-Item -LiteralPath $notices -Destination (Join-Path $target 'THIRD-PARTY-NOTICES.txt')
 $files = @(Get-ChildItem -LiteralPath $target -File -Recurse | ForEach-Object { @{path=[IO.Path]::GetRelativePath($target,$_.FullName); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()} })

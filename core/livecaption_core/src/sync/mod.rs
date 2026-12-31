@@ -1,6 +1,8 @@
-//! 明確啟用的區網字幕同步；憑證與授權僅在記憶體，停止後重新配對。
+//! 明確啟用的區網字幕與字典同步；Windows 可選擇以 DPAPI 記住已核准裝置。
+pub mod dictionary;
 mod host;
 mod receiver;
+pub mod vault;
 pub use host::SyncHost;
 pub use receiver::SyncReceiver;
 
@@ -15,8 +17,9 @@ use std::{
 use subtle::ConstantTimeEq;
 use tungstenite::protocol::WebSocketConfig;
 
-pub const PROTOCOL_VERSION: u32 = 1;
-pub const MAX_MESSAGE: usize = 131_072;
+pub const PROTOCOL_VERSION: u32 = 2;
+pub const MAX_CAPTION_MESSAGE: usize = 131_072;
+pub const MAX_MESSAGE: usize = dictionary::MAX_DICTIONARY_BYTES + 65_536;
 pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -188,11 +191,14 @@ pub struct Invitation {
 impl Invitation {
     pub fn encode(&self) -> Result<String, String> {
         Ok(format!(
-            "lc-pair-v1:{}",
+            "lc-pair-v2:{}",
             URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).map_err(|_| "配對邀請編碼失敗")?)
         ))
     }
     pub fn decode(value: &str) -> Result<Self, String> {
+        if value.trim().starts_with("lc-pair-v1:") {
+            return Err("這是 0.1.5 舊版邀請，請兩端更新至 0.1.6 後重新產生邀請".into());
+        }
         if value.len() > 16_384 {
             return Err("配對邀請過長".into());
         }
@@ -200,7 +206,7 @@ impl Invitation {
             .decode(
                 value
                     .trim()
-                    .strip_prefix("lc-pair-v1:")
+                    .strip_prefix("lc-pair-v2:")
                     .ok_or("請貼上來源裝置顯示的完整配對邀請")?,
             )
             .map_err(|_| "配對邀請格式無效")?;
@@ -247,11 +253,20 @@ pub(crate) enum ClientMessage {
         version: u32,
         ticket: String,
         name: String,
+        #[serde(default)]
+        remember: bool,
     },
     Resume {
         version: u32,
         id: String,
         token: String,
+    },
+    Dictionary {
+        bundle: dictionary::DictionaryBundle,
+    },
+    DictionaryAck {
+        id: String,
+        status: String,
     },
 }
 #[derive(Serialize, Deserialize)]
@@ -266,6 +281,7 @@ pub(crate) enum ServerMessage {
     Paired {
         id: String,
         token: String,
+        remembered: bool,
     },
     Ready,
     Denied,
@@ -273,6 +289,13 @@ pub(crate) enum ServerMessage {
         event_id: u64,
         finalized: bool,
         caption: Caption,
+    },
+    Dictionary {
+        bundle: dictionary::DictionaryBundle,
+    },
+    DictionaryAck {
+        id: String,
+        status: String,
     },
 }
 
