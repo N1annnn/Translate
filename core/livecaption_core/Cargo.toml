@@ -1,6 +1,6 @@
 [package]
 name = "livecaption_core"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "LiveCaption AI 共用本機處理核心"
 publish = false
@@ -16,7 +16,14 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 sha2 = "0.11"
 zip = { version = "9.10", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+getrandom = "=0.4.4"
+base64 = "=0.23.1"
+subtle = "=2.6.1"
+zeroize = "=1.9.2"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }

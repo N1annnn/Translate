@@ -17,11 +17,14 @@ class AppController extends ChangeNotifier {
   final Map<String, int> _lastSequences = {};
 
   Map<String, dynamic> get settings => Map<String, dynamic>.from(state['settings'] as Map? ?? {});
-  Map<String, dynamic> get live => Map<String, dynamic>.from(state['live'] as Map? ?? {});
+  Map<String, dynamic> get live => Map<String, dynamic>.from(state[state['captionSource'] == 'remote' ? 'receivedLive' : 'live'] as Map? ?? {});
+  Map<String, dynamic> get syncHost => Map<String, dynamic>.from(state['syncHost'] as Map? ?? {});
+  Map<String, dynamic> get syncReceiver => Map<String, dynamic>.from(state['syncReceiver'] as Map? ?? {});
+  bool get receiving => syncReceiver['running'] == true;
   Map<String, dynamic> get hardware => Map<String, dynamic>.from(state['hardware'] as Map? ?? {});
   Map<String, dynamic> get hardwarePlan => Map<String, dynamic>.from(state['hardwarePlan'] as Map? ?? {});
   Map<String, dynamic> get offlineTranslation => Map<String, dynamic>.from(state['offlineTranslation'] as Map? ?? {});
-  bool get running => live['running'] == true;
+  bool get running => (state['live'] as Map?)?['running'] == true;
   bool get downloading => state['downloadBusy'] == true;
   List<Map<String, dynamic>> get captions => (live['captions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
   /// 待翻譯原文立即顯示，完成譯文後替換；完成事件只發布真正的譯文。
@@ -99,12 +102,14 @@ class AppController extends ChangeNotifier {
   Future<void> toggle() async {
     if (busy || !ready) return;
     busy = true; notifyListeners();
-    await invoke({'op': running ? 'stop' : 'start'}, snapshot: true);
+    await invoke({'op': receiving ? 'syncDisconnect' : running ? 'stop' : 'start'}, snapshot: true);
     busy = false; if (!_disposed) notifyListeners();
   }
 
   /// 明確停止會關閉本工作階段的音訊與模型，不變更其他程式。
-  Future<void> stop() async { if (ready) await invoke({'op': 'stop'}, snapshot: true); }
+  Future<void> stop() async { if (ready) { if (receiving) await invoke({'op': 'syncDisconnect'}, snapshot: true); await invoke({'op': 'stop'}, snapshot: true); } }
+  /// 離開程式時一併停止傳送與接收，不留下區網監聽。
+  Future<void> shutdown() async { if (ready) await invoke({'op': 'shutdown'}, snapshot: true); }
 
   /// 外部頁面透過公開方法回報錯誤，不直接呼叫受保護的通知方法。
   void reportError(String message) { error = message; if (!_disposed) notifyListeners(); }

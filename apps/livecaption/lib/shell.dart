@@ -90,8 +90,10 @@ class _LiveCaptionShellState extends State<LiveCaptionShell> with WidgetsBinding
     await File('$root${Platform.pathSeparator}flutter-ui-smoke.json').writeAsString(jsonEncode({
       'passed': errors.isEmpty && visited.length == labels.length && overlaySafe,
       'pages': visited, 'errors': errors, 'nativeCoreLoaded': widget.controller.ready,
+      'coreVersion': widget.controller.state['coreVersion'], 'build': widget.controller.state['build'],
       'hardware': widget.controller.hardware, 'hardwarePlan': widget.controller.hardwarePlan,
       'offlineTranslation': widget.controller.offlineTranslation,
+      'syncHost': widget.controller.state['syncHost'], 'syncReceiver': widget.controller.state['syncReceiver'],
       'recording': widget.controller.running, 'paidRequests': false,
       'overlay': overlay, 'mainWindowSurvivedOverlayHide': overlaySafe,
       'mainWindow': mainWindow,
@@ -102,12 +104,12 @@ class _LiveCaptionShellState extends State<LiveCaptionShell> with WidgetsBinding
 
   /// 手機進入背景時停止未核准的背景擷取，桌面失去焦點不會中斷字幕。
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) { if (Platform.isIOS && state == AppLifecycleState.paused) unawaited(widget.controller.stop()); }
+  void didChangeAppLifecycleState(AppLifecycleState state) { if (Platform.isIOS && state == AppLifecycleState.paused) unawaited(widget.controller.shutdown()); }
 
   /// 主視窗離開前先停止來源及模型，避免隱藏後繼續錄音。
   Future<void> _close() async {
     if (_closing) return; _closing = true;
-    await widget.controller.stop(); await subtitles.close();
+    await widget.controller.shutdown(); await subtitles.close();
     DesktopWindow.current?.close();
   }
 

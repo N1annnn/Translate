@@ -1,0 +1,311 @@
+{
+  "purpose": "Local TLS WebSocket subtitle sync; official crates.io sources. No model downloads or paid services.",
+  "packages": [
+    {
+      "name": "asn1-rs",
+      "version": "0.7.2",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rusticata/asn1-rs.git",
+      "homepage": "https://github.com/rusticata/asn1-rs",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8"
+    },
+    {
+      "name": "asn1-rs-derive",
+      "version": "0.6.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rusticata/asn1-rs.git",
+      "homepage": "https://github.com/rusticata/asn1-rs",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "3109e49b1e4909e9db6515a30c633684d68cdeaa252f215214cb4fa1a5bfee2c"
+    },
+    {
+      "name": "asn1-rs-impl",
+      "version": "0.2.0",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/rusticata/asn1-rs.git",
+      "homepage": "https://github.com/rusticata/asn1-rs",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "7b18050c2cd6fe86c3a76584ef5e0baf286d038cda203eb6223df2cc413565f7"
+    },
+    {
+      "name": "base64",
+      "version": "0.23.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/marshallpierce/rust-base64",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+    },
+    {
+      "name": "bit-vec",
+      "version": "0.9.1",
+      "license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/contain-rs/bit-vec",
+      "homepage": "https://github.com/contain-rs/bit-vec",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+    },
+    {
+      "name": "data-encoding",
+      "version": "2.12.0",
+      "license": "MIT",
+      "repository": "https://github.com/ia0/data-encoding",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92"
+    },
+    {
+      "name": "der-parser",
+      "version": "10.0.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rusticata/der-parser.git",
+      "homepage": "https://github.com/rusticata/der-parser",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6"
+    },
+    {
+      "name": "deranged",
+      "version": "0.5.9",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/jhpratt/deranged",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+    },
+    {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-random/getrandom",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+    },
+    {
+      "name": "getrandom",
+      "version": "0.4.4",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-random/getrandom",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
+    },
+    {
+      "name": "lazy_static",
+      "version": "1.5.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-lang-nursery/lazy-static.rs",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+    },
+    {
+      "name": "minimal-lexical",
+      "version": "0.2.1",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/Alexhuszagh/minimal-lexical",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+    },
+    {
+      "name": "nom",
+      "version": "7.1.3",
+      "license": "MIT",
+      "repository": "https://github.com/Geal/nom",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
+    },
+    {
+      "name": "num-bigint",
+      "version": "0.4.8",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-num/num-bigint",
+      "homepage": "https://github.com/rust-num/num-bigint",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+    },
+    {
+      "name": "num-conv",
+      "version": "0.2.2",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/jhpratt/num-conv",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+    },
+    {
+      "name": "oid-registry",
+      "version": "0.8.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rusticata/oid-registry.git",
+      "homepage": "https://github.com/rusticata/oid-registry",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
+    },
+    {
+      "name": "powerfmt",
+      "version": "0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/jhpratt/powerfmt",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
+    },
+    {
+      "name": "rcgen",
+      "version": "0.14.12",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rustls/rcgen",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
+    },
+    {
+      "name": "rusticata-macros",
+      "version": "4.1.0",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/rusticata/rusticata-macros.git",
+      "homepage": "https://github.com/rusticata/rusticata-macros",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632"
+    },
+    {
+      "name": "rustls",
+      "version": "0.23.49",
+      "license": "Apache-2.0 OR ISC OR MIT",
+      "repository": "https://github.com/rustls/rustls",
+      "homepage": "https://github.com/rustls/rustls",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
+    },
+    {
+      "name": "sha1",
+      "version": "0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/RustCrypto/hashes",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+    },
+    {
+      "name": "subtle",
+      "version": "2.6.1",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dalek-cryptography/subtle",
+      "homepage": "https://dalek.rs/",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+    },
+    {
+      "name": "synstructure",
+      "version": "0.13.2",
+      "license": "MIT",
+      "repository": "https://github.com/mystor/synstructure",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2"
+    },
+    {
+      "name": "time",
+      "version": "0.3.55",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/time-rs/time",
+      "homepage": "https://time-rs.github.io",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+    },
+    {
+      "name": "time-core",
+      "version": "0.1.9",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/time-rs/time",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+    },
+    {
+      "name": "time-macros",
+      "version": "0.2.32",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/time-rs/time",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+    },
+    {
+      "name": "tungstenite",
+      "version": "0.30.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/snapview/tungstenite-rs",
+      "homepage": "https://github.com/snapview/tungstenite-rs",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+    },
+    {
+      "name": "untrusted",
+      "version": "0.7.1",
+      "license": "ISC",
+      "repository": "https://github.com/briansmith/untrusted",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.52.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.61.2",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+    },
+    {
+      "name": "x509-parser",
+      "version": "0.18.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rusticata/x509-parser.git",
+      "homepage": "https://github.com/rusticata/x509-parser",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
+    },
+    {
+      "name": "yasna",
+      "version": "0.6.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/qnighy/yasna.rs",
+      "homepage": "https://github.com/qnighy/yasna.rs",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
+    },
+    {
+      "name": "zeroize",
+      "version": "1.9.2",
+      "license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/RustCrypto/utils",
+      "homepage": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "sha256": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+    }
+  ]
+}

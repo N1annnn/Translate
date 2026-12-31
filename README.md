@@ -1,10 +1,10 @@
 # LiveCaption AI
 
-韓文白話翻譯、暫譯逐步修訂與 64 筆本機測試見 **[0.1.4 實作與實測限制](QUALITY-0.1.4.md)**，論文與開源參考見 [研究紀錄](REALTIME-RESEARCH.md)。已安裝卻找不到模型見 [離線環境連結](OFFLINE-LINK.md)，硬體設定見 [HARDWARE-AUTO.md](HARDWARE-AUTO.md)。
+目前接續原規劃的 **[0.1.5 加密配對與字幕接收](DEVICE-SYNC.md)**；整體待辦見 [PLAN.md](PLAN.md)。韓文白話翻譯、暫譯逐步修訂與 64 筆本機測試見 [0.1.4 實測限制](QUALITY-0.1.4.md)，相關研究見 [研究紀錄](REALTIME-RESEARCH.md)。已安裝卻找不到模型見 [離線環境連結](OFFLINE-LINK.md)。
 
 Windows / iOS 共用的即時語音辨識與繁體中文字幕專案。
 
-**0.1.4 為開發版本，尚未完成真人韓文 1 秒內端到端與另一台 RTX 3070 驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
+**0.1.5 為開發版本，裝置同步先在 Windows localhost 驗證；另一台電腦、iOS 與真人韓文 1 秒內端到端尚未完成驗收。** 主架構為 Flutter / Dart 共用介面與 Rust 共用核心；原有 .NET 與 Python 雛形保留作參考。
 
 ## 目前進度
 
@@ -16,7 +16,8 @@ Windows / iOS 共用的即時語音辨識與繁體中文字幕專案。
 - 直接開啟 EXE 時可尋找專案內既有翻譯環境，亦可選資料夾連結；保留設定備份，不必因資料位置不同重複下載模型。
 - Rust 功能／子行程／原生繪圖、Flutter 分析與字幕更新、Python 橋接測試均已通過；範圍及限制見 [TESTING.md](TESTING.md)。
 - Windows 懸浮字幕由 Rust／Win32 繪製，不啟動第二個 Flutter engine；本機三輪實際 UI 啟閉測試通過。
-- Flutter / Rust 版本的跨裝置同步、雲端 Provider、iOS 原生擷取、PiP 及 iOS 實機測試尚未完成。
+- 已接入明確啟用的 TLS/WSS 字幕傳送、一次性邀請、人工核准、暫譯／定稿接收與撤銷。接收端不需要模型，不保存接收歷史；本輪授權僅在記憶體，停止傳送後重新配對。
+- 永久配對、字典同步、雲端 Provider、iOS 原生擷取、PiP 及 iOS 實機測試尚未完成。
 
 以上為程式碼目前包含的實作，不代表所有功能均已完成端到端驗證，也不是商品發布版。
 

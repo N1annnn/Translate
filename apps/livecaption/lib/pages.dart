@@ -7,6 +7,7 @@ import 'app_controller.dart';
 import 'hardware_panel.dart';
 import 'offline_panel.dart';
 import 'direct_panel.dart';
+import 'device_sync_panel.dart';
 import 'subtitle_window.dart';
 
 /// 各功能頁只提供已接入的動作，未完成的能力使用說明文字。
@@ -52,7 +53,7 @@ class _FeaturePageState extends State<FeaturePage> {
     onFieldSubmitted: (value) { final number = num.tryParse(value); if (!numeric || number != null) c.save({key: numeric ? number : value}); }));
   Widget check(String text, String key) => SwitchListTile.adaptive(contentPadding: EdgeInsets.zero, title: Text(text), value: s[key] == true, onChanged: (value) async {
     await c.save({key: value});
-    if (key == 'overlayEnabled' && value && c.running) {
+    if (key == 'overlayEnabled' && value && (c.running || c.receiving)) {
       try { await widget.subtitles.show(); } catch (_) { c.reportError('原生字幕視窗無法開啟，請查看主畫面字幕與診斷紀錄。'); }
     }
   });
@@ -69,23 +70,24 @@ class _FeaturePageState extends State<FeaturePage> {
 
   /// 即時頁只有擷取後的字幕與波形，空白狀態明確說明設定步驟。
   List<Widget> _live() => [
-    note('將正在播放的內容，轉為看得懂的繁體中文字幕。'),
+    note(c.state['captionSource'] == 'remote' ? '正在顯示另一台裝置傳來的文字字幕；這台不擷取音訊、不執行辨識或翻譯模型。' : '將正在播放的內容，轉為看得懂的繁體中文字幕。'),
     Wrap(spacing: 12, runSpacing: 10, children: [
       FilledButton.icon(onPressed: c.busy ? null : () async {
         await c.toggle();
         if (c.running && Platform.isWindows && s['overlayEnabled'] == true) {
           try { await widget.subtitles.show(); } catch (_) { c.reportError('字幕子視窗無法開啟，主畫面仍可顯示字幕。'); }
         }
-      }, icon: Icon(c.running ? Icons.stop : Icons.play_arrow), label: Text(c.running ? '停止翻譯' : '開始翻譯')),
+      }, icon: Icon(c.running || c.receiving ? Icons.stop : Icons.play_arrow), label: Text(c.receiving ? '停止接收' : c.running ? '停止翻譯' : '開始本機翻譯')),
       OutlinedButton.icon(onPressed: () => widget.onNavigate(2), icon: const Icon(Icons.memory), label: const Text('設定 AI 模型')),
     ]),
     const SizedBox(height: 22),
-    note('辨識：whisper.cpp（本機）　翻譯：${s['translationProvider'] == 'local' ? s['localTranslationEngine'] == 'hy' ? 'HY-MT 白話直譯（本機）' : 'Argos＋OpenCC（本機）' : '僅辨識原文'}\n來源：${s['sourceLanguage']}　目標：繁體中文（台灣）'),
+    note(c.state['captionSource'] == 'remote' ? '字幕來源：${c.syncReceiver['host'] ?? '先前接收的內容'}\n${c.syncReceiver['status'] ?? '接收已停止'}。顯示的模型與延遲資料屬於來源端，未量測跨裝置延遲。' : '辨識：whisper.cpp（本機）　翻譯：${s['translationProvider'] == 'local' ? s['localTranslationEngine'] == 'hy' ? 'HY-MT 白話直譯（本機）' : 'Argos＋OpenCC（本機）' : '僅辨識原文'}\n來源：${s['sourceLanguage']}　目標：繁體中文（台灣）'),
     SizedBox(height: 88, child: CustomPaint(painter: _Waveform((c.live['waveform'] as List? ?? []).map((e) => (e as num).toDouble()).toList(), Theme.of(context).colorScheme.primary))),
     if (Platform.isWindows) check('顯示桌面字幕', 'overlayEnabled'),
-    check('保存完成字幕的文字歷史（不保存音訊或暫譯）', 'saveHistory'),
-    if (s['saveHistory'] != true) note('文字歷史目前關閉；關閉程式後將無法回查本次原文與譯文。'),
-    if (c.displayCaptions.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 35), child: note('尚無字幕。首次使用請到「AI 模型」下載辨識模型，並完成免費離線翻譯設定。\n開始前不會擷取音訊，也不會產生付費請求。')),
+    if (c.state['captionSource'] != 'remote') check('保存完成字幕的文字歷史（不保存音訊或暫譯）', 'saveHistory'),
+    if (c.state['captionSource'] == 'remote') note('接收字幕只顯示在本次工作階段，不寫入本機文字歷史。'),
+    if (c.state['captionSource'] != 'remote' && s['saveHistory'] != true) note('文字歷史目前關閉；關閉程式後將無法回查本次原文與譯文。'),
+    if (c.displayCaptions.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 35), child: note(c.state['captionSource'] == 'remote' ? '尚未收到新字幕。請確認來源端已核准配對，並開始翻譯。' : c.offlineTranslation['ready'] == true ? '模型檔案已連結。按「開始本機翻譯」才會載入模型與擷取播放裝置。' : '尚無字幕。首次使用請到「AI 模型」準備辨識與離線翻譯環境。\n開始前不會擷取音訊，也不會產生付費請求。')),
     if (c.live['error'] != null) note('工作階段已停止：${c.live['error']}\n資料目錄的 diagnostics 資料夾保留不含字幕的階段與退出碼。'),
     for (final caption in c.displayCaptions.reversed.take(10)) Container(margin: const EdgeInsets.only(bottom: 16), padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(12)),
@@ -197,20 +199,21 @@ class _FeaturePageState extends State<FeaturePage> {
     note('原文先更新，譯文完成後補上。過載時略過舊片段以跟上現場；略過數：${c.live['overloads'] ?? 0}。實際速度取決於 CPU、語言及模型大小。'),
     note('等待佇列：${c.live['queued']} 段　過載略過：${c.live['overloads']} 段'),
     note(c.captions.isEmpty ? '尚無可測量的字幕延遲。' : '平均字幕處理延遲：${(c.live['averageMs'] as num).toStringAsFixed(0)} ms\nP95：${(c.live['p95Ms'] as num).toStringAsFixed(0)} ms'),
-    note('最近一次：音訊視窗 ${c.live['lastAudioMs'] ?? 0} ms；辨識 ${c.live['lastSpeechMs'] ?? 0} ms；翻譯 ${c.live['lastTranslationMs'] ?? 0} ms。\n翻譯首字 ${c.live['lastFirstTokenMs'] ?? 0} ms；辨識等候 ${c.live['lastSpeechQueueMs'] ?? 0} ms；翻譯等候 ${c.live['lastTranslationQueueMs'] ?? 0} ms。\n已合併暫稿 ${c.live['draftUpdatesSkipped'] ?? 0} 次；首字時間不等於整體字幕延遲。'),
+    if (c.state['captionSource'] == 'remote') note('接收模式的字幕延遲來自來源端資料；本機沒有執行模型，也尚未量測跨裝置傳輸延遲。'),
+    if (c.state['captionSource'] != 'remote') note('最近一次：音訊視窗 ${c.live['lastAudioMs'] ?? 0} ms；辨識 ${c.live['lastSpeechMs'] ?? 0} ms；翻譯 ${c.live['lastTranslationMs'] ?? 0} ms。\n翻譯首字 ${c.live['lastFirstTokenMs'] ?? 0} ms；辨識等候 ${c.live['lastSpeechQueueMs'] ?? 0} ms；翻譯等候 ${c.live['lastTranslationQueueMs'] ?? 0} ms。\n已合併暫稿 ${c.live['draftUpdatesSkipped'] ?? 0} 次；首字時間不等於整體字幕延遲。'),
     note('此軟體計時包含分段等待至譯文可用，不等同螢幕呈現或聲卡硬體延遲。CPU／GPU／記憶體監測尚未接入。'),
     field('最大分段秒數', 'segmentSeconds', numeric: true), field('語句結束靜音秒數', 'silenceSeconds', numeric: true), field('重疊秒數', 'overlapSeconds', numeric: true),
     field('語音前置能量門檻', 'voiceThreshold', numeric: true), field('最大等待片段數', 'queueLimit', numeric: true),
     field('模型 CPU 執行緒（0＝自動）', 'cpuThreads', numeric: true), field('辨識逾時秒數', 'speechTimeoutSeconds', numeric: true), field('翻譯逾時秒數', 'translationTimeoutSeconds', numeric: true),
   ];
   List<Widget> _usage() => [note('目前全部使用本機辨識與本機翻譯，沒有 API 使用費，也沒有付費請求。'), note('此版本未提供雲端用量統計。之後啟用付費 Provider 時，必須先設定憑證、同意資料傳輸並確認模型費率與預算。')];
-  List<Widget> _devices() => [note('跨裝置字幕傳輸正在接入新架構。Windows／iOS 共用字幕格式已建立；此畫面目前尚未開啟監聽埠或建立連線。'), note('TLS 配對、裝置授權與 iOS 接收測試完成後才會提供啟用操作。')];
+  List<Widget> _devices() => [DeviceSyncPanel(controller: c, onViewCaptions: () => widget.onNavigate(0), onShowOverlay: () async { await c.save({'overlayEnabled': true}); if (c.error.isNotEmpty) return; try { await widget.subtitles.show(); } catch (_) { c.reportError('桌面接收字幕無法開啟，請查看主畫面的接收字幕。'); } })];
   List<Widget> _settings() => [check('淺色主題', 'lightTheme'), check('保存文字歷史（不保存原始音訊）', 'saveHistory'), field('裝置顯示名稱', 'deviceName'),
     section('進階功能'), for (final index in [1, 2, 3, 4, 6, 7, 10]) ListTile(contentPadding: EdgeInsets.zero, title: Text(['', '音訊來源', 'AI 模型', '字幕外觀', '專有名詞', '', '效能監控', '使用量統計', '', '', '關於程式'][index]), trailing: const Icon(Icons.chevron_right), onTap: () => widget.onNavigate(index)),
     section('本機資料位置'), SelectableText(c.state['dataDirectory'].toString()), TextButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: c.state['dataDirectory'].toString())), icon: const Icon(Icons.copy), label: const Text('複製資料路徑')),
   ];
-  List<Widget> _about() => [section('LiveCaption AI 0.1.4 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
-    note('版本識別：Flutter／Rust · 白話直譯與暫譯修訂版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
+  List<Widget> _about() => [section('LiveCaption AI 0.1.5 開發版'), note('Flutter／Dart 共用介面 + Rust 共用核心\n平台：${c.state['platform']} · ${c.state['architecture']}'),
+    note('版本識別：Flutter／Rust · 加密配對與字幕接收版\n核心：${c.state['coreVersion'] ?? '未知'} · 建置：${c.state['build'] ?? '開發工作區'}'),
     note('依原 TXT 的跨平台方向開發，目前仍有未完成的驗收項目，並非已通過全部測試的商品發布版。'),
     for (final limitation in c.state['limitations'] as List? ?? []) note('• $limitation'),
     note('隱私：不自動錄音、不自動開啟雲端，也不保存原始音訊。模型下載會連線到官方來源，擷取與模型工作可明確停止。'),

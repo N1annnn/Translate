@@ -13,6 +13,7 @@ pub mod overlay;
 pub mod providers;
 pub mod queue;
 pub mod store;
+pub mod sync;
 pub mod text;
 
 use config::Settings;
@@ -21,7 +22,7 @@ use serde_json::{json,Value};
 use std::{ffi::{CStr,CString,c_char},fs,path::PathBuf,sync::{Arc,Mutex,OnceLock},thread};
 
 /// 全域僅保存單一 App 內容；模型與音訊的工作由有界工作階段管理。
-struct Backend {root:PathBuf,settings:Arc<Mutex<Settings>>,store:store::Store,live:Arc<Mutex<LiveState>>,session:Option<Session>,overlay:Option<native_overlay::Overlay>,download_busy:Arc<Mutex<bool>>,hardware:hardware::HardwareInfo,hardware_plan:Arc<Mutex<hardware::HardwarePlan>>}
+struct Backend {root:PathBuf,settings:Arc<Mutex<Settings>>,store:store::Store,live:Arc<Mutex<LiveState>>,session:Option<Session>,overlay:Option<native_overlay::Overlay>,download_busy:Arc<Mutex<bool>>,hardware:hardware::HardwareInfo,hardware_plan:Arc<Mutex<hardware::HardwarePlan>>,sync_host:Option<sync::SyncHost>,sync_receiver:Option<sync::SyncReceiver>,received_live:Arc<Mutex<LiveState>>,caption_source:String,sync_addresses:Vec<String>}
 static BACKEND:OnceLock<Mutex<Option<Backend>>>=OnceLock::new();
 
 impl Backend {
@@ -31,11 +32,12 @@ impl Backend {
         fs::create_dir_all(&root).map_err(|e|e.to_string())?;
         let mut settings=Settings::load(&root)?;let store=store::Store::new(&root)?;
         let hardware=hardware::HardwareInfo::detect();let plan=hardware::apply_automatic(&mut settings,&root,&hardware);
-        Ok(Self{root,settings:Arc::new(Mutex::new(settings)),store,live:Arc::new(Mutex::new(LiveState::default())),session:None,overlay:None,download_busy:Arc::new(Mutex::new(false)),hardware,hardware_plan:Arc::new(Mutex::new(plan))})
+        Ok(Self{root,settings:Arc::new(Mutex::new(settings)),store,live:Arc::new(Mutex::new(LiveState::default())),session:None,overlay:None,download_busy:Arc::new(Mutex::new(false)),hardware,hardware_plan:Arc::new(Mutex::new(plan)),sync_host:None,sync_receiver:None,received_live:Arc::new(Mutex::new(LiveState::default())),caption_source:"local".into(),sync_addresses:sync::local_addresses()})
     }
     /// 硬體與引擎設定僅能在停止且無下載時切換，避免中途改變執行中的模型。
     fn ensure_idle(&self)->Result<(),String>{
         if self.session.as_ref().is_some_and(|s|s.running()){return Err("請先停止音訊擷取再變更硬體設定".into());}
+        if self.sync_receiver.as_ref().is_some_and(|s|s.snapshot().running){return Err("請先停止字幕接收再變更模型設定".into());}
         if *self.download_busy.lock().unwrap(){return Err("請等待模型下載完成再變更硬體設定".into());}Ok(())
     }
     /// 明確重測或開始時更新能力；輪詢快照只讀快取，不反覆載入驅動。
@@ -48,15 +50,35 @@ impl Backend {
     fn snapshot(&self)->Result<Value,String> {
         let settings=self.settings.lock().unwrap().clone();let offline_status=offline::status(&settings,&self.root);
         Ok(json!({"apiVersion":1,"coreVersion":env!("CARGO_PKG_VERSION"),"build":option_env!("LIVECAPTION_BUILD").unwrap_or("development"),"platform":std::env::consts::OS,"architecture":std::env::consts::ARCH,
-            "capabilities":{"systemAudio":cfg!(target_os="windows"),"microphone":false,"overlay":cfg!(target_os="windows"),"replayKit":false,"pictureInPicture":false,"cloud":false},
+            "capabilities":{"systemAudio":cfg!(target_os="windows"),"microphone":false,"overlay":cfg!(target_os="windows"),"deviceSync":true,"replayKit":false,"pictureInPicture":false,"cloud":false},
             "settings":settings,"live":*self.live.lock().unwrap(),"downloadBusy":*self.download_busy.lock().unwrap(),"dataDirectory":self.root,
             "hardware":self.hardware,"hardwarePlan":*self.hardware_plan.lock().unwrap(),"offlineTranslation":offline_status,
+            "syncHost":self.sync_host.as_ref().map(|h|h.snapshot()),"syncReceiver":self.sync_receiver.as_ref().map(|r|r.snapshot()),"receivedLive":*self.received_live.lock().unwrap(),"captionSource":self.caption_source,
+            "syncAddresses":self.sync_addresses,
             "paidRequests":false,"limitations":["前置語音篩選使用能量門檻","HY 暫譯可能隨句尾修正；Argos 韓日文經英文轉譯", "尚未驗證真人韓文從發聲到畫面穩定在 1 秒內","iOS 原生音訊與 PiP 尚未完成","雲端 Provider 尚未移植至 Rust 版本","硬體建議不是實際速度測量；CUDA 相依性仍需啟動驗證"]}))
     }
     /// 所有功能命令均有實際後端；不存在的操作直接回傳錯誤。
     fn command(&mut self,request:&Value)->Result<Value,String> {
         match required(request,"op")? {
             "snapshot"=>self.snapshot(),
+            "syncRefreshAddresses"=>{self.sync_addresses=sync::local_addresses();self.snapshot()},
+            "syncHostStart"=>{
+                if self.sync_host.as_ref().is_some_and(|h|h.snapshot().running){return Err("字幕傳送已開啟".into());}
+                if self.sync_receiver.as_ref().is_some_and(|r|r.snapshot().running){return Err("請先停止接收，避免字幕循環轉送".into());}
+                let port=match request.get("port"){Some(value)=>value.as_u64().ok_or("連接埠需為 0～65535 的整數")?,None=>51060};let port=u16::try_from(port).map_err(|_|"連接埠需為 0～65535")?;
+                let host=sync::SyncHost::start(required(request,"address")?,port,self.live.clone())?;if self.caption_source!="local"{self.overlay=None;}self.caption_source="local".into();self.sync_receiver=None;self.sync_host=Some(host);self.snapshot()
+            },
+            "syncHostStop"=>{self.sync_host=None;self.snapshot()},
+            "syncInvitation"=>Ok(json!({"invitation":self.sync_host.as_ref().ok_or("請先開啟字幕傳送")?.invitation()?})),
+            "syncApprove"=>{self.sync_host.as_ref().ok_or("字幕傳送尚未開啟")?.approve(required(request,"id")?,request["allow"].as_bool().ok_or("需要明確的核准或拒絕選擇")?)?;self.snapshot()},
+            "syncRevoke"=>{self.sync_host.as_ref().ok_or("字幕傳送尚未開啟")?.revoke(required(request,"id")?)?;self.snapshot()},
+            "syncConnect"=>{
+                if self.session.as_ref().is_some_and(|s|s.running()) || self.sync_host.as_ref().is_some_and(|s|s.snapshot().running){return Err("請先停止本機翻譯與字幕傳送，再切換成接收端".into());}
+                self.sync_receiver=None;let receiver=sync::SyncReceiver::start(required(request,"invitation")?,request["name"].as_str().unwrap_or("字幕接收裝置"),self.received_live.clone())?;
+                self.overlay=None;self.caption_source="remote".into();self.sync_receiver=Some(receiver);self.snapshot()
+            },
+            "syncDisconnect"=>{self.sync_receiver=None;self.snapshot()},
+            "shutdown"=>{if let Some(mut session)=self.session.take(){session.stop();}self.sync_host=None;self.sync_receiver=None;self.overlay=None;self.snapshot()},
             "refreshHardware"=>{self.refresh_hardware()?;self.snapshot()},
             "discoverOffline"=>{
                 self.ensure_idle()?;
@@ -67,7 +89,7 @@ impl Backend {
                 self.ensure_idle()?;
                 let mut settings=self.settings.lock().unwrap();offline::link_existing(&mut settings,&self.root,&PathBuf::from(required(request,"folder")?))?;drop(settings);self.snapshot()
             },
-            "overlayShow"=>{if !self.overlay.as_ref().is_some_and(|o|o.exists()){self.overlay=None;self.overlay=Some(native_overlay::Overlay::start(self.root.clone(),self.settings.clone(),self.live.clone())?);}Ok(json!(self.overlay.as_ref().unwrap().info()?))},
+            "overlayShow"=>{if !self.overlay.as_ref().is_some_and(|o|o.exists()){self.overlay=None;let source=if self.caption_source=="remote"{self.received_live.clone()}else{self.live.clone()};self.overlay=Some(native_overlay::Overlay::start(self.root.clone(),self.settings.clone(),source)?);}Ok(json!(self.overlay.as_ref().unwrap().info()?))},
             "overlayInfo"=>Ok(json!(self.overlay.as_ref().ok_or("字幕視窗尚未建立")?.info()?)),
             "overlayHide"=>{if let Some(overlay)=self.overlay.as_ref(){overlay.hide();}Ok(json!({"hidden":true}))},
             "overlayClose"=>{self.overlay=None;Ok(json!({"closed":true}))},
@@ -84,10 +106,11 @@ impl Backend {
                 let plan=hardware::apply_automatic(&mut updated,&self.root,&self.hardware);updated.save(&self.root)?;*config=updated;*self.hardware_plan.lock().unwrap()=plan;drop(config);self.snapshot()
             },
             "start"=>{
+                if self.sync_receiver.as_ref().is_some_and(|r|r.snapshot().running){return Err("請先停止字幕接收，再開始本機翻譯".into());}
                 if self.session.as_ref().is_some_and(|s|s.running()){return Err("工作階段已啟動".into());}
                 if *self.download_busy.lock().unwrap(){return Err("請等待模型下載完成".into());}
                 {let settings=self.settings.lock().unwrap();if settings.translation_provider=="local"{let status=offline::status(&settings,&self.root);if !status.ready{return Err(status.message);}}}
-                self.session=None;self.refresh_hardware()?;self.session=Some(Session::start(self.root.clone(),self.settings.lock().unwrap().clone(),self.store.clone(),self.live.clone())?);self.snapshot()
+                self.session=None;self.sync_receiver=None;if self.caption_source!="local"{self.overlay=None;}self.caption_source="local".into();self.refresh_hardware()?;self.session=Some(Session::start(self.root.clone(),self.settings.lock().unwrap().clone(),self.store.clone(),self.live.clone())?);self.snapshot()
             },
             "stop"=>{if let Some(mut session)=self.session.take(){session.stop();}self.snapshot()},
             "dictionary"=>Ok(json!(self.store.terms(request["profile"].as_str().unwrap_or(""))?)),

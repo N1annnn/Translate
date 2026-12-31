@@ -2,6 +2,8 @@
 
 主架構為 Flutter / Dart + Rust。舊 .NET 程式碼保留作參考，不再作為主要產品的建置依據。
 
+目前接續進度見 [PLAN.md](PLAN.md)，0.1.5 加密配對／接收操作見 [DEVICE-SYNC.md](DEVICE-SYNC.md)。本輪不需要下載新模型或使用付費服務；新增套件來源與授權記錄在 `SYNC-DEPENDENCIES.json`、`Cargo.lock`，打包時由 `scripts/collect-licenses.ps1` 收集已還原的 Rust 套件授權。
+
 ## 已使用的環境
 
 本次開發使用 Flutter 3.50.4、Dart 3.14.4、Rust / Cargo 1.100.1，以及 Microsoft Visual Studio Build Tools 2022 的 C++、CMake 與 Windows 11 SDK。Flutter / Rust 及套件快取位於專案 `.tools`，不包含在 Git 儲存庫內。
@@ -56,7 +58,7 @@ Rust CLI 原始碼位於 `core/livecaption_core/src/bin/livecaption_cli.rs`，�
 1. 在另一台 RTX 3070 電腦確認 CUDA 相容性、持續更新與原報約 10 秒退出現象。
 2. 驗證真實 WASAPI、whisper.cpp 與翻譯管線的完整音訊端到端行為與延遲。
 3. 延長原生字幕的多螢幕、全螢幕、裝置切換與長時間操作驗證。
-4. 補齊跨裝置配對、iOS 接收與原生整合，於 macOS / Xcode 驗證。
+4. 驗收本輪已接入的跨裝置暫時配對與字幕接收，再接永久裝置授權、字典同步及 iOS 原生整合；iOS 需 macOS / Xcode 與實機。
 5. 完成交付安裝程式與完整平台支援文件；一鍵啟動、建置及測試腳本已提供。
 
 `scripts/build.ps1` 與 `scripts/test.ps1` 已提供主要架構的建置與測試。`scripts/start.ps1` 啟動 Flutter／Rust；舊 .NET 原型保留於 `scripts/start-legacy.ps1`。

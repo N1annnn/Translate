@@ -100,7 +100,7 @@ class CoreClient implements CoreTransport {
   Future<void> _close() async {
     if (_closed) return;
     try {
-      if (_ready.isCompleted && _failure == null && ownsSession) await request({'op': 'stop'});
+      if (_ready.isCompleted && _failure == null && ownsSession) await request({'op': 'shutdown'});
     } catch (_) {
       // 關閉失敗不再拋出未處理的非同步例外。
     } finally {

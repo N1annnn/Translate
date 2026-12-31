@@ -11,6 +11,8 @@
 - Dart / Rust 採穩定 C ABI 與 UTF-8 JSON 請求 / 結果介面；Dart FFI 是 TXT 允許的替代 FFI 方式。介面版本明確、錯誤為結構化回傳，Rust 配置的字串由同一組件釋放。
 - Windows WASAPI 保留原生實作；iOS 麥克風、ReplayKit、Keychain 與生命週期須透過公開平台介面接入。Flutter 不會讓 iOS 自動取得 Windows 的系統音訊或跨 App 懸浮能力。
 - 字幕傳輸協定與字典 / 歷史格式共用；iOS 優先提供接收 Windows 字幕的模式，其他能力依實際支援狀態明確標示。
+- `sync` 提供 TLS 1.3／WSS 傳送與接收，使用 rustls、rcgen 與 tungstenite。配對邀請、來源端核准、逐字暫譯／定稿、撤銷、排隊上限及關閉均有後端；所有監聽與連線須明確命令啟用，初始化不開 socket。暫時授權與憑證僅在記憶體，不改系統信任憑證。
+- 接收字幕使用獨立的 LiveState，主畫面與原生字幕依來源切換；本機音訊 Session、傳送及接收模式有互斥檢查，避免遠端字幕回灌模型或循環轉送。接收不寫 SQLite 歷史，也不接收字典或遠端控制指令。
 
 ## 為何調整既有程式
 
@@ -22,7 +24,7 @@
 
 已將 Flutter / Rust SDK 安裝於專案 `.tools`，並在取得使用者明確同意後安裝 Microsoft C++ 工具與 Windows SDK。工具鏈、模型與快取不納入 Git。iOS 建置、簽署及實機驗證仍需 macOS / Xcode，不能在目前 Windows 環境宣稱已完成。
 
-Flutter 已接入新版主視窗 API。Windows 懸浮字幕由 Rust 原生 Win32／GDI 專用執行緒繪製，不建立第二個 Flutter engine，與主視窗分別管理生命週期。辨識與翻譯分開執行，過載時取最新工作，原文可先更新；翻譯以官方 Argos 模型與 tokenizer 直接執行 CTranslate2。Windows 建置、打包與完整實機狀態見 TESTING.md，不以文字翻譯測試代替音訊端到端測試。
+Flutter 已接入新版主視窗 API。Windows 懸浮字幕由 Rust 原生 Win32／GDI 專用執行緒繪製，不建立第二個 Flutter engine，與主視窗分別管理生命週期。辨識與翻譯分開執行，過載時取最新工作，原文可先更新；可選 Argos／OpenCC 或 HY 本機直譯與串流暫譯。同步服務在共用字幕狀態之後獨立發送，不改 WASAPI 與 Provider 邊界。Windows 建置、打包與完整實機狀態見 TESTING.md。
 
 ## 依據
 
